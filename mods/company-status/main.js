@@ -1,4 +1,5 @@
 import { readState } from "./state.js";
+import { budgetSettings, budgetWeek, budgetAlert, fmtPct, fmtDayTime } from "./budget.js";
 import { View, div, svg } from "gpui-kit";
 import { KanbanEngine } from "./kanban.js";
 import { h_flex } from "gpui-base";
@@ -38,14 +39,21 @@ function usageThresholds() {
   const v = shared("pixel-hq.usage-thresholds");
   return Array.isArray(v) ? v.filter((n) => typeof n === "number" && n > 0 && n <= 100).sort((a, b) => a - b) : USAGE_ALERTS;
 }
-function usageAlerts(u) {
+// Jatah harian (budget.js): sekali per hari saat pemakaian hari ini lewat jatahnya. Cuma notifikasi, gak menahan apa pun.
+function usageAlerts(u, history) {
   if (!u || Date.now() / 1000 - (u.at ?? 0) > 3600) return;
   const ths = usageThresholds();
-  if (!ths.length) return;
   let fired = {};
   try { fired = JSON.parse(localStorage.getItem("pixel-hq.usage-alerts") ?? "{}") ?? {}; } catch {}
   let dirty = false;
-  for (const [id, label, w] of [["session", "sesi 5 jam", u.session], ["week", "minggu ini", u.week]]) {
+  const daily = budgetAlert(u, history, budgetSettings(), Date.now(), fired);
+  if (daily) {
+    fired[daily.key] = Date.now(); dirty = true;
+    try {
+      notify({ title: daily.title, body: daily.body, level: "warning", timeout: 20000, action: { name: "mod.open", args: { name: "company-usage" } } });
+    } catch {}
+  }
+  for (const [id, label, w] of ths.length ? [["session", "sesi 5 jam", u.session], ["week", "minggu ini", u.week]] : []) {
     if (typeof w?.used !== "number") continue;
     const hit = ths.filter((th) => w.used >= th).pop();
     if (hit === undefined) continue;
@@ -73,11 +81,22 @@ function usageCell(label, w, t) {
     .child(div().relative().w(34).h(5).bg(t.surface).child(div().absolute().left(0).top(0).h(5).w(Math.max(1, Math.round(34 * p / 100))).bg(usageColor(p))))
     .child(div().text_color(usageColor(p)).child(`${p}%`));
 }
+// Chip HARI: pemakaian hari ini dibanding jatahnya. Biru, kuning dari 80% jatah, merah kalau lewat.
+function dayCell(d, t) {
+  if (!d || d.used == null) return null;
+  const ratio = d.alloc > 0 ? d.used / d.alloc : d.used > 0 ? 2 : 0;
+  const c = d.over ? "#f38ba8" : ratio >= 0.8 ? "#f9b84a" : "#89b4fa";
+  return h_flex().gap(5).items_center()
+    .child(div().text_color(t.dim).child("HARI"))
+    .child(div().relative().w(34).h(5).bg(t.surface).child(div().absolute().left(0).top(0).h(5).w(Math.max(1, Math.round(34 * Math.min(1, ratio)))).bg(c)))
+    .child(div().text_color(c).child(`${fmtPct(d.used)}/${fmtPct(d.alloc)}%`));
+}
 
 export default class WorkspaceStatus extends View {
   init(_props, cx) {
     if (checking()) return;
     this.usage = null;
+    this.history = [];
     this.kb = new KanbanEngine();
     cx.timer.every(3000, (cx) => this.kb.tick().then(() => cx.notify()).catch(() => {}));
     const loadUsage = (cx) => cx.spawn(async (cx) => {
@@ -85,7 +104,11 @@ export default class WorkspaceStatus extends View {
         const raw = await readState("claude-usage.json");
         const u = raw ? JSON.parse(raw) : null;
         if (JSON.stringify(u) !== JSON.stringify(this.usage)) { this.usage = u; cx.notify(); }
-        usageAlerts(u);
+        // riwayat cuma dibutuhin jatah harian (angka minggu di awal hari ini)
+        if (budgetSettings().on) {
+          try { const h = JSON.parse(await readState("claude-usage-history.json") ?? "[]"); this.history = Array.isArray(h) ? h : []; } catch {}
+        }
+        usageAlerts(u, this.history);
       } catch {}
     });
     loadUsage(cx);
@@ -194,15 +217,18 @@ export default class WorkspaceStatus extends View {
       .child(div().flex_1())
       .when(Boolean(this.usage && (usageCell("SESI", this.usage.session, t) || usageCell("MINGGU", this.usage.week, t))), (el) => {
         const u = this.usage, stale = Date.now() / 1000 - (u.at ?? 0) > 3600;
+        const b = budgetSettings(), w = b.on ? budgetWeek(u, this.history, b.alloc, Date.now()) : null, d = w?.known ? w.today : null;
         const tip = `Pemakaian Claude Code${stale ? " (data udah lama, jalanin Claude dulu biar ke-update)" : ""}\n`
           + `Sesi 5 jam: ${typeof u.session?.used === "number" ? Math.round(u.session.used) + "% terpakai" : "-"}${fmtLeft(u.session?.resets) ? ", reset " + fmtLeft(u.session.resets) : ""}\n`
-          + `Minggu ini: ${typeof u.week?.used === "number" ? Math.round(u.week.used) + "% terpakai" : "-"}${fmtLeft(u.week?.resets) ? ", reset " + fmtLeft(u.week.resets) : ""}`;
+          + `Minggu ini: ${typeof u.week?.used === "number" ? Math.round(u.week.used) + "% terpakai" : "-"}${fmtLeft(u.week?.resets) ? ", reset " + fmtLeft(u.week.resets) : ""}`
+          + (d ? `\nHari ini (${fmtDayTime(d.start)} - ${fmtDayTime(d.end)}): ${fmtPct(d.used)}% dari jatah ${fmtPct(d.alloc)}%${d.over ? ", LEWAT JATAH" : ""}` : "");
         const key = this.keyOf("mod.open:company-usage");
         return el.child(h_flex().id("claude-usage").gap(10).items_center().px(6).tooltip(`${tip}\nKlik${key ? ` (atau ${key})` : ""} buat riwayat dan pemakaian per staf`).opacity(stale ? 0.55 : 1)
           .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => run("mod.open", { name: "company-usage" }))
           .child(div().text_color(t.dim).child("CLAUDE"))
           .child(usageCell("SESI", u.session, t) ?? div())
-          .child(usageCell("MINGGU", u.week, t) ?? div()));
+          .child(usageCell("MINGGU", u.week, t) ?? div())
+          .when(Boolean(d), (el) => el.child(dayCell(d, t) ?? div())));
       })
       .child(
         chip(h_flex(), t)

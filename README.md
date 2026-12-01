@@ -25,7 +25,7 @@ antarmuka berbahasa Indonesia santai, papan kanban yang bisa menyuruh agent kerj
 | **`pixel-hq-task`**: tambah task ke kanban dari terminal, skrip, atau agent | `company-kanban/pixel-hq-task.*`, `install.sh`/`install.ps1` |
 | **Hotkey** `Ctrl+Shift+J` (Kanban) dan `Ctrl+Shift+M` (Usage), tampil juga di lembar HOTKEY | `install.sh`/`install.ps1` (`keys.json`), `company-hotkeys` |
 | Tombol **KANBAN** di bar atas dan status bar (dengan jumlah task jalan, nanya balik, ditahan, dan gagal) | `company-tabs`, `company-status` |
-| **Usage Claude Code**: chip `SESI`/`MINGGU` di status bar, notifikasi (bawaan 80% dan 95%, bisa diganti), dialog riwayat dan pemakaian per staf | `company-status`, `company-usage`, `company-agents/claude-statusline.sh` |
+| **Usage Claude Code**: chip `SESI`/`MINGGU` di status bar, notifikasi (bawaan 80% dan 95%, bisa diganti), dialog riwayat dan pemakaian per staf, dan [jatah harian](#jatah-harian) dari kuota mingguan | `company-status`, `company-usage`, `company-agents/claude-statusline.sh` |
 | **Updater dari repo ini**, bukan dari Pixel HQ asli, jadi tombol update gak menimpa perubahan lokal | `company-agents/updater.js` |
 | **`uninstall.sh`** untuk mencopot atau memulihkan dari backup | `uninstall.sh` |
 | **MusicBox dihapus** (tombol, hotkey, mod, area radio di rak) | `company-status`, `company-agents`, `company-hotkeys` |
@@ -307,6 +307,24 @@ dari taskbar, alt-tab, atau pencatat waktu (ActivityWatch dan sejenisnya).
 
 ![Status bar](docs/statusbar.png)
 
+### Jatah harian
+
+Kuota mingguan dibagi per hari, biar gak habis di tengah minggu. Buka tab **JATAH HARIAN** di dialog Usage, lalu klik
+**PERINGATAN JATAH** sampai NYALA (bawaannya mati).
+
+- Satu minggu = dari reset ke reset (diambil dari Claude Code, mis. Jumat 19:00). Tiap hari 24 jam mulai jam reset dan
+  dinamai hari yang paling banyak dicakupnya: Jum 19:00 sampai Sab 19:00 = **Sab**, dan seterusnya sampai **Jum**
+  (Kam 19:00 sampai Jum 19:00).
+- Jatah tiap hari diatur dengan **-** / **+** (per 1%), atau pakai **RATA** (14,3% sehari), **HARI KERJA**
+  (Sen-Jum 17%, Sab-Min 7,5%), **LIBUR AKHIR PEKAN** (Sen-Jum 20%). Kalau totalnya bukan 100%, **PAS-KAN 100%**
+  menyesuaikan semuanya. Jatah disimpan per nama hari dan berlaku tiap minggu.
+- Pemakaian hari ini = angka MINGGU sekarang dikurangi angka terakhir sebelum hari ini mulai. Tabelnya menampilkan
+  pemakaian tiap hari minggu ini, dan kartu **MINGGU INI** membandingkan total dengan jatah sampai akhir hari ini.
+- Kalau hari ini lewat jatah: **notifikasi sekali per hari**, dan chip **HARI** di status bar (mis. `HARI 18/14.3%`)
+  jadi merah (kuning mulai 80% jatah). **Cuma pengingat**: Claude dan kanban tetap jalan, gak ada yang ditahan.
+- Angkanya dari riwayat usage di komputer ini. Pemakaian dari claude.ai atau komputer lain ikut terhitung di hari
+  Claude Code di sini jalan lagi.
+
 ## Riwayat sesi Claude Code
 
 Tab **RIWAYAT SESI** di dialog Usage menampilkan tiap sesi Claude Code di komputer ini, yang terakhir aktif paling atas:
@@ -397,9 +415,9 @@ Tiap push dan pull request menjalankan [GitHub Actions](.github/workflows/tes.ym
 
 - **Linux**:
   - pemeriksaan repo (`tests/check_repo.py`): daftar file updater cocok dengan isi repo, skrip Windows ASCII,
-    JSON valid, `state.js` kedua mod sama,
+    JSON valid, `state.js` dan `budget.js` kedua mod sama,
   - tes JavaScript mod di gjs (`tests/run-js.sh`): mesin kanban (termasuk CEK, jadwal, worktree, diff, notifikasi HP,
-    rekap, mesin lain), baca state dari WSL, dialog kanban, updater,
+    rekap, mesin lain), baca state dari WSL, jatah harian, dialog kanban, updater,
   - pasang dan copot di home tiruan (`tests/linux-install.sh`): install, statusLine, hook Stop, `pixel-hq-task`,
     doctor, `--restore`, `--purge`.
 - **Windows** (Windows PowerShell 5.1 di runner Windows GitHub, `tests/windows.ps1`):
@@ -415,7 +433,7 @@ yang terpasang: semuanya pakai folder home sementara yang dihapus setelahnya.
 layouts/pixel-hq.json     layout (sudah ada blok `kanban` di panel kanan)
 themes/pixel-hq.json      tema
 mods/company-*/           mod Pixel HQ + perubahan lokal
-mods/company-usage/       dialog usage Claude (riwayat dan per staf)
+mods/company-usage/       dialog usage Claude (riwayat, per staf, jatah harian)
 install.sh / uninstall.sh pasang, copot, pulihkan (Linux/macOS)
 install.cmd, install.ps1  pemasang Windows
 uninstall.cmd, .ps1       copot dan pulihkan di Windows
