@@ -11,7 +11,11 @@
 # ({"at": epoch seconds, "text": ...}), which the Pixel HQ kanban shows on the finished task's card.
 # A Stop hook installed by an older version still says "turn-end": it is recognised by the payload's
 # hook_event_name, so the reply is saved without installing the hooks again.
-# Does nothing outside a Herdr terminal (no HC_TERMINAL_ID) and never fails the hook.
+# Session log: every Claude Code session on this machine (inside Herdr or not) gets one entry in
+# ~/.local/state/pixel-hq/claude-sessions.json ({"at": epoch seconds, "sessions": [newest first]}), shown by the
+# Usage dialog's RIWAYAT SESI tab. Same rules as claude-activity.py: driven by hook_event_name, with model, cost
+# and tokens from session-usage/<id>.json (status line) and the staff name from staff.json.
+# The labels and the last reply need a Herdr terminal (HC_TERMINAL_ID). Never fails the hook.
 # Starting PowerShell takes a few hundred ms, so the hooks that run around every command, sub-agent and turn are
 # installed with "async": Claude Code does not wait for them. Their events may then arrive out of order, so an id
 # that already ended is remembered ("ended") and its late start is ignored. Session start/end stay synchronous.
@@ -30,6 +34,10 @@ $STALE_SUB_MS = 6 * 3600 * 1000   # a sub-agent missing its stop event after 6h
 $MAX_STARTED = 20
 $ENDED_MS = 3600 * 1000           # how long an ended id is remembered against a late start
 $MAX_ENDED = 200
+$SESSION_DAYS = 90                # session log entries older than this are dropped
+$MAX_SESSIONS = 500               # and only this many are kept
+$MAX_PROMPT = 500
+$MAX_REPLY = 2000
 
 $HookSpecs = @(  # (event, matcher, action, async); Claude Code on Windows runs commands with its Bash (Git Bash) or PowerShell tool
   @('PreToolUse', 'Bash|PowerShell', 'job-start', $true),
@@ -236,6 +244,110 @@ function Save-Reply([string]$term, $payload) {
   Write-TextAtomic ([System.IO.Path]::Combine($folder, "$term.json")) ('{"at": ' + $at + ', "text": ' + (Format-JsonString $text) + '}')
 }
 
+function Cut-Text([string]$s, [int]$max, [bool]$fromEnd) {
+  # at most $max characters, without cutting a surrogate pair in half
+  if ($s.Length -le $max) { return $s }
+  if ($fromEnd) {
+    $start = $s.Length - $max
+    if ([char]::IsLowSurrogate($s[$start])) { $start++ }
+    return $s.Substring($start)
+  }
+  if ([char]::IsHighSurrogate($s[$max - 1])) { $max-- }
+  return $s.Substring(0, $max)
+}
+function Read-JsonFile([string]$path) {
+  try { if ([System.IO.File]::Exists($path)) { return , (Parse-Json ([System.IO.File]::ReadAllText($path, $utf8))) } } catch {}
+  return $null
+}
+function To-Table($o) {
+  # a JSON object as an ordered table that can be changed
+  $t = [ordered]@{}
+  if ($o -is [System.Collections.IDictionary]) { foreach ($k in $o.Keys) { $t[[string]$k] = $o[$k] } }
+  elseif ($o -is [System.Management.Automation.PSCustomObject]) { foreach ($p in $o.PSObject.Properties) { $t[$p.Name] = $p.Value } }
+  return , $t
+}
+function Log-Session([string]$term, $payload) {
+  $kind = [string](P $payload 'hook_event_name')
+  if (@('UserPromptSubmit', 'Stop', 'SessionEnd') -notcontains $kind) { return }
+  $sid = [string](P $payload 'session_id')
+  if ($sid.Length -gt 100 -or ($sid -replace '-', '') -notmatch '^[A-Za-z0-9]+$') { return }  # the id also names a file
+  $state = [System.IO.Path]::Combine($env:USERPROFILE, '.local', 'state', 'pixel-hq')
+  [void][System.IO.Directory]::CreateDirectory($state)
+  $path = [System.IO.Path]::Combine($state, 'claude-sessions.json')
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  $lock = $null
+  for ($i = 0; $i -lt 150 -and -not $lock; $i++) {
+    try { $lock = [System.IO.File]::Open("$path.lock", 'OpenOrCreate', 'ReadWrite', 'None') } catch { [System.Threading.Thread]::Sleep(20) }
+  }
+  if (-not $lock) { return }
+  try {
+    $sessions = [System.Collections.ArrayList]::new()
+    $entry = $null
+    if ([System.IO.File]::Exists($path)) {
+      $raw = [System.IO.File]::ReadAllText($path, $utf8)
+      if ($raw.Trim()) {
+        $doc = $null
+        try { $doc = Parse-Json $raw } catch {}
+        if ($null -eq $doc -or $null -eq (P $doc 'sessions')) {
+          # unreadable: keep it aside instead of overwriting it
+          if ([System.IO.File]::Exists("$path.rusak")) { [System.IO.File]::Delete("$path.rusak") }
+          [System.IO.File]::Move($path, "$path.rusak")
+        } else {
+          foreach ($s in (Items (P $doc 'sessions'))) {
+            if ([string](P $s 'id') -ceq $sid) { $entry = To-Table $s } else { [void]$sessions.Add($s) }
+          }
+        }
+      }
+    }
+    if ($null -eq $entry) {
+      if ($kind -eq 'SessionEnd') { return }  # opened and closed without a prompt: nothing to record
+      $entry = [ordered]@{ id = $sid; start = $now; turns = 0; cwd = [string](P $payload 'cwd') }
+    }
+    $entry['updated'] = $now
+    $entry.Remove('ended')  # a resumed session is open again
+    if ($term) {
+      $entry['term'] = $term
+      $name = P (Read-JsonFile ([System.IO.Path]::Combine($state, 'staff.json'))) $term
+      if ($name -is [string] -and $name) { $entry['staff'] = $name }
+    }
+    $transcript = P $payload 'transcript_path'
+    if ($transcript -is [string]) { $entry['transcript'] = $transcript }
+    if ($kind -eq 'UserPromptSubmit') {
+      $entry['turns'] = [int]$entry['turns'] + 1
+      $prompt = ([string](P $payload 'prompt')).Trim()
+      $old = [string]$entry['prompt']
+      # the first real prompt names the session; a slash command only until one comes
+      if ($prompt -and (-not $old -or ($old.StartsWith('/') -and -not $prompt.StartsWith('/')))) { $entry['prompt'] = Cut-Text $prompt $MAX_PROMPT $false }
+    } elseif ($kind -eq 'Stop') {
+      $reply = Last-Reply $payload
+      if ($reply) { $entry['reply'] = Cut-Text $reply $MAX_REPLY $true }
+    } else { $entry['ended'] = $now }
+    $usage = Read-JsonFile ([System.IO.Path]::Combine($state, 'session-usage', "$sid.json"))
+    if ($null -ne $usage) {
+      foreach ($k in 'model', 'tokens') { $v = P $usage $k; if ($v) { $entry[$k] = $v } }
+      $cost = P $usage 'cost'
+      if ($null -ne $cost) { $entry['cost'] = [math]::Max([double]$cost, [double]$entry['cost']) }  # may restart at 0 on resume
+    }
+
+    $sessions.Insert(0, $entry)
+    $cutoff = $now - $SESSION_DAYS * 86400
+    $keep = @($sessions | Where-Object { [long](P $_ 'updated') -ge $cutoff } | Select-Object -First $MAX_SESSIONS)
+    $parts = @(foreach ($s in $keep) { Format-Json $s })
+    Write-TextAtomic $path ('{"at": ' + $now + ', "sessions": [' + ($parts -join ",`n") + ']}')
+  } finally {
+    $lock.Dispose()
+  }
+  if ($kind -eq 'SessionEnd') {  # once per session: sweep old per-session usage files
+    $folder = [System.IO.Path]::Combine($state, 'session-usage')
+    if ([System.IO.Directory]::Exists($folder)) {
+      $old = [datetime]::UtcNow.AddDays(-$SESSION_DAYS)
+      foreach ($f in [System.IO.Directory]::GetFiles($folder)) {
+        try { if ([System.IO.File]::GetLastWriteTimeUtc($f) -lt $old) { [System.IO.File]::Delete($f) } } catch {}
+      }
+    }
+  }
+}
+
 function Read-Times($o) {
   # {id: ms since epoch} from the state file
   $t = [System.Collections.Generic.Dictionary[string, long]]::new()
@@ -258,12 +370,15 @@ function Format-Times($t) {
 
 function Report {
   $term = [string]$env:HC_TERMINAL_ID
-  if (-not $Action -or -not $term -or ($term -replace '-', '') -notmatch '^[A-Za-z0-9]+$') { return }
+  if (($term -replace '-', '') -notmatch '^[A-Za-z0-9]+$') { $term = '' }
+  if (-not $Action) { return }
   $payload = $null
   try {
     $raw = [System.IO.StreamReader]::new([Console]::OpenStandardInput(), $utf8).ReadToEnd()
     if ($raw.Trim()) { $payload = Parse-Json $raw }
   } catch {}
+  try { Log-Session $term $payload } catch {}
+  if (-not $term) { return }
   $act = $Action
   if ($act -eq 'stop' -or ($act -eq 'turn-end' -and [string](P $payload 'hook_event_name') -eq 'Stop')) {
     try { Save-Reply $term $payload } catch {}

@@ -138,6 +138,24 @@ try {
   Check 'hook Stop versi lama tetap menyimpan balasan' ($r.code -eq 0 -and (Test-Path (Join-Path $StateDir 'last\t2.json'))) $r
   Remove-Item Env:HC_TERMINAL_ID
 
+  Write-Host '== catatan sesi'
+  $ses = Join-Path $StateDir 'claude-sessions.json'
+  $act = Join-Path $Cfg 'mods\company-agents\claude-activity.ps1'
+  [System.IO.File]::WriteAllText((Join-Path $StateDir 'staff.json'), '{"t1":"Luna"}', $utf8)
+  $status = '{"session_id":"aaa-1","model":{"display_name":"Opus 5.5"},"cost":{"total_cost_usd":0.5},"context_window":{"total_input_tokens":900,"total_output_tokens":100}}'
+  $r = Invoke-Ps (Join-Path $F '.claude\pixel-hq-statusline.ps1') @() $utf8.GetBytes($status)
+  $r = Invoke-Ps $act @('turn-end') $utf8.GetBytes('{"hook_event_name":"UserPromptSubmit","session_id":"aaa-1","cwd":"C:\\proyek\\api","prompt":"Perbaiki tes ' + $check + '"}')
+  $env:HC_TERMINAL_ID = 't1'
+  $r = Invoke-Ps $act @('stop') $utf8.GetBytes('{"hook_event_name":"Stop","session_id":"aaa-1","last_assistant_message":"Beres."}')
+  Remove-Item Env:HC_TERMINAL_ID
+  $r = Invoke-Ps $act @('turn-end') $utf8.GetBytes('{"hook_event_name":"UserPromptSubmit","session_id":"bbb-2","prompt":"di luar Herdr"}')
+  $r = Invoke-Ps $act @('reset') $utf8.GetBytes('{"hook_event_name":"SessionEnd","session_id":"aaa-1"}')
+  $raw = if (Test-Path $ses) { [System.IO.File]::ReadAllText($ses, $utf8) } else { '' }
+  $list = @(if ($raw) { (ConvertFrom-Json -InputObject $raw).sessions | ForEach-Object { $_ } })
+  $one = @($list | Where-Object { $_.id -eq 'aaa-1' })
+  Check 'sesi tercatat: dalam dan luar Herdr' ($list.Count -eq 2 -and $one.Count -eq 1) "$($r.out)`n$($r.err)`n$raw"
+  Check 'isi catatan: prompt, balasan, staf, folder, model, biaya, token, selesai' ($one.Count -eq 1 -and $one[0].prompt -eq "Perbaiki tes $check" -and $one[0].reply -eq 'Beres.' -and $one[0].staff -eq 'Luna' -and $one[0].cwd -eq 'C:\proyek\api' -and $one[0].turns -eq 1 -and $one[0].model -eq 'Opus 5.5' -and $one[0].cost -eq 0.5 -and $one[0].tokens -eq 1000 -and $one[0].ended -gt 0) $raw
+
   Write-Host '== pixel-hq-task'
   $inbox = Join-Path $Cfg 'pixel-hq-kanban-inbox.json'
   $r = Invoke-Tool $shim @('-Kerjakan', '-Model', 'sonnet', '-Batas', '30', '-Hentikan', 'Tes dari CI')

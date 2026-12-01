@@ -122,8 +122,9 @@ Dua hal ini mengubah `~/.claude/settings.json`:
 
 - `statusLine`: menulis usage ke `~/.local/state/pixel-hq/claude-usage.json` (plus riwayatnya di
   `claude-usage-history.json`), dan label terminal Herdr (context, model, effort, token, biaya).
-- hook aktivitas: label terminal untuk animasi, dan pesan terakhir agent di akhir tiap giliran
-  (`~/.local/state/pixel-hq/last/<terminal>.json`) buat ditampilkan di kartu kanban.
+- hook aktivitas: label terminal untuk animasi, pesan terakhir agent di akhir tiap giliran
+  (`~/.local/state/pixel-hq/last/<terminal>.json`) buat ditampilkan di kartu kanban, dan
+  [riwayat sesi](#riwayat-sesi-claude-code).
 
 Backup `settings.json` ada di langkah 1. `sh uninstall.sh` (Windows: `uninstall.cmd`) mencabut keduanya (lihat bawah).
 
@@ -305,6 +306,22 @@ Tab **REKAP KANBAN** di dialog yang sama berisi rekap task kanban (lihat [Rekap]
 dari taskbar, alt-tab, atau pencatat waktu (ActivityWatch dan sejenisnya).
 
 ![Status bar](docs/statusbar.png)
+
+## Riwayat sesi Claude Code
+
+Tab **RIWAYAT SESI** di dialog Usage menampilkan tiap sesi Claude Code di komputer ini, yang terakhir aktif paling atas:
+waktu mulai, prompt pertama, staf dan folder, model, durasi, dan biaya. Klik satu sesi buat lihat prompt pertama,
+balasan terakhir, jumlah prompt dan token, perintah `claude --resume <id>`, dan lokasi transkrip lengkapnya.
+**PERIODE** memilih 7, 30, atau 90 hari.
+
+- Dicatat oleh hook aktivitas ke `~/.local/state/pixel-hq/claude-sessions.json`, 90 hari dan maksimal 500 sesi.
+  Sesi di luar Herdr juga tercatat (tanpa nama staf). Sesi tanpa prompt gak dicatat.
+- Yang disimpan cuma ringkasan: prompt pertama dipotong di 500 karakter, balasan terakhir di 2000 karakter.
+  Gak ada yang dikirim ke mana pun. Isinya bisa memuat hal sensitif yang kamu ketik di prompt; di Linux/macOS filenya
+  cuma bisa dibaca akunmu. Hapus file itu buat mengosongkan riwayat.
+- Model, biaya, dan token butuh statusLine Pixel HQ. Setelah update lewat tombol, restart Herdr biar statusLine
+  yang baru tersalin.
+- Pencatatan mulai dari prompt berikutnya setelah dipasang; sesi lama gak diisi mundur.
 
 ## Nama staf
 

@@ -3,6 +3,8 @@
 // Data: ~/.local/state/pixel-hq/claude-usage.json dan claude-usage-history.json ([waktu, sesi %, minggu %]).
 // Tab REKAP KANBAN: task yang kelar/gagal per hari, per staf, dan per model, dari pixel-hq-kanban-history.json
 // (ditulis mesin kanban di company-status/kanban.js). Tombol REKAP di kanban membuka tab ini (shared "pixel-hq.usage-tab").
+// Tab RIWAYAT SESI: catatan tiap sesi Claude Code di komputer ini, dari claude-sessions.json di folder yang sama
+// (ditulis hook aktivitas, company-agents/claude-activity.py / .ps1). Klik satu sesi buat lihat detailnya.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { readState } from "./state.js";
@@ -48,6 +50,20 @@ const fmtDur = (ms) => {
   return `${s} dtk`;
 };
 const PERIODS = [7, 30, 90];
+const MAX_ROWS = 100; // baris sesi yang digambar sekaligus
+const fmtWhen = (sec) => {
+  const d = new Date(sec * 1000), two = (n) => String(n).padStart(2, "0");
+  return `${DAYS[d.getDay()]} ${two(d.getDate())}/${two(d.getMonth() + 1)} ${two(d.getHours())}:${two(d.getMinutes())}`;
+};
+const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+export const folderName = (p) => String(p ?? "").split(/[\\/]/).filter(Boolean).pop() ?? "";
+// Isi claude-sessions.json jadi daftar sesi, yang terakhir aktif paling atas. Isi rusak = daftar kosong.
+export function parseSessions(text) {
+  try {
+    const x = JSON.parse(text)?.sessions;
+    return Array.isArray(x) ? x.filter((r) => r && typeof r === "object" && typeof r.id === "string").sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0)) : [];
+  } catch { return []; }
+}
 const sum = (l, k) => l.reduce((a, r) => a + (typeof r[k] === "number" ? r[k] : 0), 0);
 const mean = (l) => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : null);
 // Kelompokkan riwayat per `key` (staf/model): jumlah kelar, gagal, biaya, rata-rata durasi yang kelar. Urut dari yang paling banyak.
@@ -79,16 +95,20 @@ export default class Usage extends View {
     this.usage = null;
     this.history = [];
     this.runs = [];
+    this.sessions = [];
+    this.opened = null; // id sesi yang detailnya lagi dibuka
     this.days = PERIODS[0];
     // dibuka dari tombol REKAP di kanban: langsung ke tab rekap (sekali itu aja, berikutnya balik ke usage)
     this.tab = shared("pixel-hq.usage-tab") === "rekap" ? "rekap" : "usage";
     if (shared("pixel-hq.usage-tab")) setShared("pixel-hq.usage-tab", null);
     const load = (cx) => cx.spawn(async (cx) => {
-      const [u, h, k] = await Promise.all([
+      const [u, h, k, s] = await Promise.all([
         readState("claude-usage.json"),
         readState("claude-usage-history.json"),
         readTextFile(`${appHome()}/pixel-hq-kanban-history.json`).catch(() => null),
+        readState("claude-sessions.json"),
       ]);
+      this.sessions = parseSessions(s);
       try { this.usage = u ? JSON.parse(u) : null; } catch {}
       try { const x = h ? JSON.parse(h) : []; this.history = Array.isArray(x) ? x : []; } catch {}
       try { const x = k ? JSON.parse(k)?.runs : []; this.runs = Array.isArray(x) ? x.filter((r) => r && typeof r === "object") : []; } catch {}
@@ -214,6 +234,46 @@ export default class Usage extends View {
       .child(div().text_size(10).text_color(t.dim).child(`Riwayat ${this.runs.length} kali jalan disimpan 90 hari di ~/.config/herdr-app/pixel-hq-kanban-history.json. Biaya = perkiraan dari statusline Claude Code.`));
   }
 
+  sessionRow(r, i) {
+    const t = theme(), open = this.opened === r.id;
+    const cell = (w, text, color) => div().w(w).flex_none().flex().justify_end().truncate().text_color(color).child(text);
+    const who = [r.staff, folderName(r.cwd)].filter(Boolean).join(" · ") || "-";
+    const row = h_flex().id(`sesi-${i}`).gap(8).px(4).py(3).text_size(11).rounded(4).cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { this.opened = open ? null : r.id; cx.notify(); })
+      .child(div().w(112).flex_none().text_color(t.muted).child(fmtWhen(r.start ?? r.updated ?? 0)))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().child(oneLine(r.prompt) || "(tanpa prompt)"))
+        .child(div().truncate().text_size(9.5).text_color(t.dim).child(r.ended ? who : `${who} · belum ditutup`)))
+      .child(cell(90, r.model || "-", "#cba6f7"))
+      .child(cell(80, fmtDur(((r.updated ?? 0) - (r.start ?? 0)) * 1000), t.muted))
+      .child(cell(60, typeof r.cost === "number" ? `$${r.cost.toFixed(2)}` : "-", "#a6e3a1"));
+    if (!open) return row;
+    const field = (label, text) => v_flex().gap(2)
+      .child(div().text_size(9.5).font_bold().text_color(t.dim).child(label))
+      .child(div().text_size(10.5).child(String(text)));
+    return v_flex().gap(6).bg(t.surface).rounded(6).p(4).child(row)
+      .child(v_flex().gap(8).px(4).pb(4)
+        .child(field("PROMPT PERTAMA", r.prompt || "-"))
+        .child(field("BALASAN TERAKHIR", r.reply || "-"))
+        .child(field("FOLDER", r.cwd || "-"))
+        .child(field("LANJUTKAN (dari folder itu)", `claude --resume ${r.id}`))
+        .child(field("TRANSKRIP LENGKAP", r.transcript || "-"))
+        .child(div().text_size(10).text_color(t.dim).child(`${r.turns ?? 0} prompt${typeof r.tokens === "number" ? ` · ${fmtTok(r.tokens)} token` : ""} · terakhir aktif ${fmtWhen(r.updated ?? 0)}`)));
+  }
+
+  riwayat() {
+    const t = theme(), from = Date.now() / 1000 - this.days * 86400;
+    const list = this.sessions.filter((r) => (r.updated ?? 0) >= from);
+    const cost = sum(list, "cost");
+    return v_flex().gap(6)
+      .child(this.section("RIWAYAT SESI", `${list.length} sesi dalam ${this.days} hari terakhir${cost ? ` · $${cost.toFixed(2)}` : ""} · klik buat detail`))
+      .children(list.length ? list.slice(0, MAX_ROWS).map((r, i) => this.sessionRow(r, i)) : [div().text_size(11).text_color(t.dim).child(this.sessions.length
+        ? `Gak ada sesi dalam ${this.days} hari terakhir. Coba periode yang lebih panjang.`
+        : "Belum ada catatan. Sesi tercatat mulai prompt berikutnya di Claude Code (butuh hook aktivitas: sh install.sh / install.cmd).")])
+      .when(list.length > MAX_ROWS, (el) => el.child(div().text_size(10).text_color(t.dim).child(`Ditampilkan ${MAX_ROWS} sesi terbaru.`)))
+      .child(div().text_size(10).text_color(t.dim).child("Disimpan di komputer ini: ~/.local/state/pixel-hq/claude-sessions.json (90 hari, maksimal 500 sesi). Durasi dihitung dari prompt pertama sampai aktivitas terakhir. Biaya = perkiraan Claude Code."));
+  }
+
   render() {
     const t = theme(), u = this.usage, H = 3600000, now = Date.now(), ths = thresholds();
     const stale = u && now / 1000 - (u.at ?? 0) > 3600;
@@ -237,24 +297,25 @@ export default class Usage extends View {
         : [div().text_size(11).text_color(t.dim).child("Belum ada data per staf. Muncul setelah sesi Claude Code jalan minimal satu giliran.")])
       .when(rows.length > 1, (el) => el.child(h_flex().gap(8).px(4).pt(4).border_t(1).border_color(t.border).text_size(11).font_bold()
         .child(div().flex_1().child("TOTAL")).child(cell(120, "", t.dim)).child(cell(70, "", t.dim)).child(cell(70, fmtTok(totTok), t.muted, true)).child(cell(80, `$${totCost.toFixed(2)}`, "#a6e3a1", true))));
-    const rekap = this.tab === "rekap";
+    const rekap = this.tab === "rekap", sesi = this.tab === "sesi", usage = !rekap && !sesi;
     const tabBtn = (id, label, on) => div().id(`tab-${id}`).px(8).h(22).flex().items_center().cursor_pointer().rounded(4).text_size(10.5).font_bold()
       .bg(on ? t.raised : t.chrome).text_color(on ? "#b4befe" : t.dim).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { this.tab = id; cx.notify(); }).child(label);
     const head = h_flex().items_center().gap(10)
-      .child(h_flex().flex_1().gap(4).items_center().child(tabBtn("usage", "USAGE CLAUDE CODE", !rekap)).child(tabBtn("rekap", "REKAP KANBAN", rekap)))
-      .when(!rekap && Boolean(stale), (el) => el.child(div().text_size(10).text_color("#f9b84a").child("data udah lebih dari 1 jam")))
-      .when(!rekap, (el) => el.child(div().id("peringatan").px(7).h(20).flex().items_center().cursor_pointer().bg(t.raised).text_size(10).font_bold()
+      .child(h_flex().flex_1().gap(4).items_center().child(tabBtn("usage", "USAGE CLAUDE CODE", usage)).child(tabBtn("sesi", "RIWAYAT SESI", sesi)).child(tabBtn("rekap", "REKAP KANBAN", rekap)))
+      .when(usage && Boolean(stale), (el) => el.child(div().text_size(10).text_color("#f9b84a").child("data udah lebih dari 1 jam")))
+      .when(usage, (el) => el.child(div().id("peringatan").px(7).h(20).flex().items_center().cursor_pointer().bg(t.raised).text_size(10).font_bold()
         .text_color(ths.length ? "#f9b84a" : t.dim).hover((s) => s.bg(t.hover))
         .tooltip("Kapan notifikasi usage muncul. Klik buat ganti: 80·95 → 70·90 → 50·80·95 → 90 → mati")
         .on_click(() => this.nextThresholds()).child(`PERINGATAN: ${thresholdText(ths)} ▾`)))
-      .when(rekap, (el) => el.child(div().id("periode").px(7).h(20).flex().items_center().cursor_pointer().bg(t.raised).text_size(10).font_bold()
-        .text_color("#89b4fa").hover((s) => s.bg(t.hover)).tooltip("Periode rekap. Klik buat ganti: 7 → 30 → 90 hari")
+      .when(!usage, (el) => el.child(div().id("periode").px(7).h(20).flex().items_center().cursor_pointer().bg(t.raised).text_size(10).font_bold()
+        .text_color("#89b4fa").hover((s) => s.bg(t.hover)).tooltip("Periode yang ditampilkan. Klik buat ganti: 7 → 30 → 90 hari")
         .on_click((_e, cx) => { this.days = PERIODS[(PERIODS.indexOf(this.days) + 1) % PERIODS.length]; cx.notify(); }).child(`PERIODE: ${this.days} hari ▾`)))
       .child(div().id("tutup").px(7).h(20).flex().items_center().cursor_pointer().bg(t.raised).text_color(t.muted).text_size(10).font_bold()
         .hover((s) => s.bg(t.hover)).on_click(() => this.close()).child("TUTUP (ESC)"));
     const root = v_flex().size_full().bg(t.chrome).border_1().border_color(t.border).rounded(10).p(14).gap(12).font_family(MONO).text_color(t.foreground).child(head);
     if (rekap) return root.child(v_flex().id("isi-rekap").flex_1().min_h(0).gap(12).overflow_y_scrollbar().child(this.rekap()));
+    if (sesi) return root.child(v_flex().id("isi-sesi").flex_1().min_h(0).gap(12).overflow_y_scrollbar().child(this.riwayat()));
     return root
       .child(v_flex().id("isi").flex_1().min_h(0).gap(12).overflow_y_scrollbar()
         .child(h_flex().gap(10).child(this.now("SESI 5 JAM", u?.session)).child(this.now("MINGGU INI", u?.week)))

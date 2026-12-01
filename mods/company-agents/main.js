@@ -3,7 +3,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, settings, openOverlay, closeOverlay, props, window, layout, appHome, exec, readTextFile, writeTextFile, nextCommand, hc, knownAgents, checking } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, settings, openOverlay, closeOverlay, props, window, layout, appHome, home, exec, readTextFile, writeTextFile, nextCommand, hc, knownAgents, checking } from "herdr";
 import { figureFor, load } from "./figures.js";
 import { agentOf, speciesOf, duckWidth, duckMood, mood, DUCK_CENTER, IDLE_SNOOZE, IDLE_URGE } from "./duck.js";
 import { scene, sceneLayout, yHorizon } from "./scene.js";
@@ -351,6 +351,7 @@ export default class Agents extends View {
         try { cur = JSON.parse(raw ?? "{}"); } catch { return; }
         if (!cur || typeof cur !== "object" || Array.isArray(cur)) return;
         const r = assignNames(cur, ids, Date.now(), this.missingPanes);
+        await this.saveStaffMap(r.names);
         if (!r.changed) return;
         const text = JSON.stringify(r.names, null, 2);
         await writeTextFile(namesFile, text, raw);
@@ -1342,6 +1343,19 @@ export default class Agents extends View {
     for (const t of due) this.hermesTried.set(t.address, now);
     const script = `${appHome()}/mods/company-agents/hermes-announce.sh`;
     cx.spawn(async () => { await exec("sh", [script, ...due.map((t) => String(t.address))], { timeout: 15000 }).catch(() => null); });
+  }
+
+  // {terminal: nama staf}, dibaca hook aktivitas Claude Code buat catatan sesi (hook cuma tahu id terminalnya).
+  async saveStaffMap(names) {
+    const map = {};
+    for (const p of panes()) if (p.terminal && names[p.pane]?.name) map[p.terminal] = names[p.pane].name;
+    const text = JSON.stringify(map);
+    if (text === this.staffText) return;
+    const file = `${home()}/.local/state/pixel-hq/staff.json`;
+    try {
+      await writeTextFile(file, text, await readTextFile(file).catch(() => null));
+      this.staffText = text;
+    } catch {}
   }
 
   async setupClaude(cx) {

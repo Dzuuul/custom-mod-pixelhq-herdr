@@ -144,6 +144,17 @@ try:
     if isinstance(_ti, (int, float)) or isinstance(_to, (int, float)): tokens = str(int((_ti or 0) + (_to or 0)))
 except Exception:
     pass
+# Model, biaya, dan token per sesi, digabung ke catatan sesi oleh hook aktivitas (claude-activity.py)
+try:
+    _sid = d.get("session_id")
+    if isinstance(_sid, str) and _sid.replace("-", "").isalnum() and len(_sid) <= 100 and (model or cost or tokens):
+        _sd = os.path.expanduser("~/.local/state/pixel-hq/session-usage")
+        os.makedirs(_sd, exist_ok=True)
+        _tmp = _sd + "/%s.tmp.%d" % (_sid, os.getpid())
+        open(_tmp, "w").write(json.dumps({"model": model, "cost": float(cost) if cost else None, "tokens": int(tokens) if tokens else None}))
+        os.replace(_tmp, _sd + "/%s.json" % _sid)
+except Exception:
+    pass
 # Folder yang lagi dikerjakan agent, buat nama stasiun default (di WSL, Herdr Windows gak tahu folder ini)
 cwd = ""
 try:

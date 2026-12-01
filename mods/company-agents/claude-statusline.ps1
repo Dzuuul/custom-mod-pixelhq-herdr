@@ -242,6 +242,19 @@ try {
       $tokens = [string][long][math]::Floor($sum)
     }
   } catch {}
+
+  # Model, cost and tokens per session, merged into the session log by the activity hook (claude-activity.ps1)
+  try {
+    $sid = [string](P $d 'session_id')
+    if ($sid.Length -le 100 -and ($sid -replace '-', '') -match '^[A-Za-z0-9]+$' -and ($model -or $cost -or $tokens)) {
+      $sd = [System.IO.Path]::Combine($env:USERPROFILE, '.local', 'state', 'pixel-hq', 'session-usage')
+      [void][System.IO.Directory]::CreateDirectory($sd)
+      $jm = '"' + $model.Replace('\', '\\').Replace('"', '\"') + '"'  # Clean already dropped control characters
+      $jc = if ($cost) { $cost } else { 'null' }
+      $jt = if ($tokens) { $tokens } else { 'null' }
+      Write-Atomic ([System.IO.Path]::Combine($sd, "$sid.json")) ('{"model": ' + $jm + ', "cost": ' + $jc + ', "tokens": ' + $jt + '}')
+    }
+  } catch {}
 } catch {}
 
 $term = [string]$env:HC_TERMINAL_ID

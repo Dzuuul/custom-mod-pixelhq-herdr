@@ -12,7 +12,12 @@ Usage (from Claude Code hooks, JSON on stdin):
   claude-activity.py job-start | job-end | sub-start | sub-end | turn-end | stop | reset
 "stop" is turn-end plus: the agent's last reply goes to ~/.local/state/pixel-hq/last/<terminal>.json
 ({"at": epoch seconds, "text": ...}), which the Pixel HQ kanban shows on the finished task's card.
-Does nothing outside a Herdr terminal (no HC_TERMINAL_ID) and never fails the hook.
+Session log: every Claude Code session on this machine (inside Herdr or not) gets one entry in
+~/.local/state/pixel-hq/claude-sessions.json ({"at": epoch seconds, "sessions": [newest first]}), shown by the
+Usage dialog's RIWAYAT SESI tab. It is driven by the payload's hook_event_name (UserPromptSubmit, Stop,
+SessionEnd), so the hooks already installed are enough. Model, cost and tokens come from the small file the
+status line writes per session (session-usage/<id>.json); the staff name from staff.json ({terminal: name}).
+The labels and the last reply need a Herdr terminal (HC_TERMINAL_ID). Never fails the hook.
 
 Setup (merges into ~/.claude/settings.json, keeps your other hooks, backs it up first):
   python3 claude-activity.py install      add the hooks (safe to run again)
@@ -29,6 +34,10 @@ import time
 STALE_JOB_MS = 2 * 3600 * 1000       # a command missing its end event is dropped after 2h
 STALE_SUB_MS = 6 * 3600 * 1000       # a sub-agent missing its stop event after 6h
 MAX_STARTED = 20
+SESSION_DAYS = 90                    # session log entries older than this are dropped
+MAX_SESSIONS = 500                   # and only this many are kept
+MAX_PROMPT = 500
+MAX_REPLY = 2000
 
 
 HOOKS = [  # (event, matcher, action)
@@ -126,20 +135,119 @@ def save_reply(term: str, payload: dict) -> None:
     os.replace(tmp, os.path.join(folder, f"{term}.json"))
 
 
+def read_json(path: str):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+
+def log_session(term: str, payload: dict) -> None:
+    event = payload.get("hook_event_name")
+    sid = payload.get("session_id")
+    if event not in ("UserPromptSubmit", "Stop", "SessionEnd"):
+        return
+    if not isinstance(sid, str) or not sid.replace("-", "").isalnum() or len(sid) > 100:
+        return  # the id also names a file
+    state = os.path.expanduser("~/.local/state/pixel-hq")
+    os.makedirs(state, exist_ok=True)
+    path = os.path.join(state, "claude-sessions.json")
+    now = int(time.time())
+    with open(path + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                raw = fh.read()
+        except FileNotFoundError:
+            raw = ""
+        try:
+            sessions = json.loads(raw)["sessions"] if raw.strip() else []
+            sessions = [s for s in sessions if isinstance(s, dict)]
+        except Exception:
+            os.replace(path, path + ".rusak")  # unreadable: keep it aside instead of overwriting it
+            sessions = []
+        entry = next((s for s in sessions if s.get("id") == sid), None)
+        if entry is None:
+            if event == "SessionEnd":
+                return  # opened and closed without a prompt: nothing to record
+            entry = {"id": sid, "start": now, "turns": 0, "cwd": str(payload.get("cwd") or "")}
+        else:
+            sessions.remove(entry)
+        entry["updated"] = now
+        entry.pop("ended", None)  # a resumed session is open again
+        if term:
+            entry["term"] = term
+            names = read_json(os.path.join(state, "staff.json"))
+            if isinstance(names, dict) and isinstance(names.get(term), str):
+                entry["staff"] = names[term]
+        if isinstance(payload.get("transcript_path"), str):
+            entry["transcript"] = payload["transcript_path"]
+        if event == "UserPromptSubmit":
+            entry["turns"] = entry.get("turns", 0) + 1
+            prompt = str(payload.get("prompt") or "").strip()
+            # the first real prompt names the session; a slash command only until one comes
+            old = entry.get("prompt", "")
+            if prompt and (not old or (old.startswith("/") and not prompt.startswith("/"))):
+                entry["prompt"] = prompt[:MAX_PROMPT]
+        elif event == "Stop":
+            reply = last_reply(payload)
+            if reply:
+                entry["reply"] = reply[-MAX_REPLY:]
+        else:
+            entry["ended"] = now
+        usage = read_json(os.path.join(state, "session-usage", f"{sid}.json"))
+        if isinstance(usage, dict):
+            for key in ("model", "tokens"):
+                if usage.get(key):
+                    entry[key] = usage[key]
+            if isinstance(usage.get("cost"), (int, float)):
+                entry["cost"] = max(usage["cost"], entry.get("cost", 0))  # may restart at 0 on resume
+
+        sessions.insert(0, entry)
+        cutoff = now - SESSION_DAYS * 86400
+        sessions = [s for s in sessions if s.get("updated", 0) >= cutoff][:MAX_SESSIONS]
+        tmp = path + ".tmp"
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
+            json.dump({"at": now, "sessions": sessions}, fh, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, path)
+
+    if event == "SessionEnd":  # once per session: sweep old per-session usage files
+        folder = os.path.join(state, "session-usage")
+        if os.path.isdir(folder):
+            for name in os.listdir(folder):
+                f = os.path.join(folder, name)
+                try:
+                    if os.path.getmtime(f) < now - SESSION_DAYS * 86400:
+                        os.remove(f)
+                except OSError:
+                    pass
+
+
 def main() -> None:
     action = sys.argv[1] if len(sys.argv) > 1 else ""
     if action in ("install", "uninstall"):
         return setup(action == "uninstall")
     term = os.environ.get("HC_TERMINAL_ID", "")
-    if not action or not term or not term.replace("-", "").isalnum():
+    if not term.replace("-", "").isalnum():
+        term = ""
+    if not action:
         return
     try:
         payload = json.load(sys.stdin)
     except Exception:
         payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    try:
+        log_session(term, payload)
+    except Exception:
+        pass
+    if not term:
+        return
     if action == "stop":
         try:
-            save_reply(term, payload if isinstance(payload, dict) else {})
+            save_reply(term, payload)
         except Exception:
             pass
         action = "turn-end"
