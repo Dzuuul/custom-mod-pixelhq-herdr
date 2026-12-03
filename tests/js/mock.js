@@ -11,7 +11,10 @@ export const M = {
   spaces: [{ id: "s1", name: "S1", active: true, tabs: [{ id: "tab1" }] }, { id: "s2", name: "Api", active: false, tabs: [{ id: "tab2" }] }],
   panes: [{ pane: "p9", terminal: "t9", tab: "tab2" }],
 };
-export const reset = () => { M.files.clear(); M.agents = []; M.labels = {}; M.calls = []; M.runs = []; M.notes = []; M.onHc = null; M.hcCode = 0; };
+M.screens = {};  // hc read <alamat> -> teks layar
+M.onExec = null; // (cmd, args, opts) => hasil exec selain wsl.exe
+M.hcOut = null;  // (args) => stdout buat hc (undefined = biasa)
+export const reset = () => { M.files.clear(); M.agents = []; M.labels = {}; M.calls = []; M.runs = []; M.notes = []; M.onHc = null; M.hcCode = 0; M.screens = {}; M.onExec = null; M.execs = []; M.hcOut = null; };
 export const spaces = () => M.spaces;
 export const panes = () => M.panes;
 export const agents = () => M.agents;
@@ -20,7 +23,13 @@ export const shared = () => undefined;
 export const setShared = () => {};
 export const appHome = () => "/cfg";
 export const home = () => "/home";
-export async function hc(args) { M.calls.push(args); if (M.onHc) M.onHc(args); return { code: M.hcCode, stdout: "", stderr: "" }; }
+export async function hc(args) {
+  M.calls.push(args); if (M.onHc) M.onHc(args);
+  if (args[0] === "read" && args[1] in M.screens) return { code: 0, stdout: JSON.stringify({ text: M.screens[args[1]] }), stderr: "" };
+  const out = M.hcOut?.(args);
+  if (out !== undefined) return { code: 0, stdout: out, stderr: "" };
+  return { code: M.hcCode, stdout: "", stderr: "" };
+}
 export const run = (name, args) => { M.runs.push([name, args]); return null; };
 export const notify = (n) => { M.notes.push(n); return "n"; };
 export async function readTextFile(p) { return M.files.has(p) ? M.files.get(p) : null; }
@@ -36,10 +45,24 @@ export async function writeTextFile(p, text, expected) {
 M.platform = "linux"; M.execs = []; M.wsl = {}; M.wslRunning = []; M.noWsl = false;
 export const window = () => ({ platform: M.platform });
 const utf16 = (t) => [...t].map((c) => c + "\u0000").join("");
-export async function exec(cmd, args) {
+export async function exec(cmd, args, opts) {
   M.execs.push([cmd, args]);
+  if (cmd !== "wsl.exe" && M.onExec) return M.onExec(cmd, args, opts ?? {});
   if (M.noWsl) throw new Error("wsl.exe gak ada");
   if (args[0] === "--list") return { code: 0, stdout: utf16("\uFEFF" + M.wslRunning.join("\r\n") + "\r\n") };
   const d = args[args.indexOf("-d") + 1], rel = args[args.length - 1], key = `${d}:${rel}`;
   return key in M.wsl ? { code: 0, stdout: M.wsl[key] } : { code: 1, stdout: "" };
 }
+// fs/promises tiruan buat company-pane/tempel.js (tests/run-js.sh mengganti importnya ke sini). File = Uint8Array.
+export const fsMock = {
+  files: new Map(),
+  async readFile(p) { if (!fsMock.files.has(p)) throw new Error(`ENOENT ${p}`); return fsMock.files.get(p); },
+  async writeFile(p, data) { fsMock.files.set(p, typeof data === "string" ? new TextEncoder().encode(data) : data); },
+  async readdir(dir) {
+    const pre = dir.replace(/\/$/, "") + "/";
+    return [...fsMock.files.keys()].filter((k) => k.startsWith(pre) && !k.slice(pre.length).includes("/")).map((k) => k.slice(pre.length));
+  },
+  async unlink(p) { if (!fsMock.files.delete(p)) throw new Error(`ENOENT ${p}`); },
+  async mkdir() {},
+  async exists(p) { return fsMock.files.has(p); },
+};

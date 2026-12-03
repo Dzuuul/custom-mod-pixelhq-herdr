@@ -15,7 +15,7 @@ const box = (frame, fill, shadow) => [
 ];
 
 // Bagian keys.json yang dibaca lembar ini: global, plus "layout:pixel-hq" tempat install.sh/install.ps1 memasang
-// hotkey Kanban dan Usage (cuma aktif di layout ini).
+// hotkey Kanban, Usage, dan gambar jadi jalur file (cuma aktif di layout ini).
 const SECTIONS = ["global", "layout:pixel-hq"];
 
 const HOTKEY_CATEGORIES = [
@@ -24,6 +24,7 @@ const HOTKEY_CATEGORIES = [
     items: [
       { action: "mod.open:company-kanban", name: "Papan kanban", desc: "Buka papan kanban: task buat agent" },
       { action: "mod.open:company-usage", name: "Usage Claude", desc: "Buka riwayat usage Claude dan pemakaian per staf" },
+      { action: "company-pane.imagePath", name: "Gambar jadi jalur file", desc: "Simpan gambar di clipboard ke file, lalu tempel jalurnya di terminal (buat agent yang gak bisa Ctrl+V gambar)" },
     ],
   },
   {

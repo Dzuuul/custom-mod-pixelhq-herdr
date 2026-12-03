@@ -236,10 +236,16 @@ foreach ($f in 'layouts\pixel-hq.json', 'themes\pixel-hq.json') {
   $p = Join-Path $Cfg $f
   if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force }
 }
+# salinan gambar yang ditempel ke Claude Code (cuma cache)
+$tempel = Join-Path $Cfg 'pixel-hq-tempel'
+if (Test-Path -LiteralPath $tempel) { Remove-Item -LiteralPath $tempel -Recurse -Force }
+# gambar dari hotkey ctrl-shift-i (dibuang sendiri setelah seminggu)
+$gambar = Join-Path $Cfg 'pixel-hq-gambar'
+if (Test-Path -LiteralPath $gambar) { Remove-Item -LiteralPath $gambar -Recurse -Force }
 Write-Host 'Mod company-*, layout, dan tema pixel-hq dihapus'
 Remove-TaskCommand
-# hotkey Kanban/Usage yang dipasang install.ps1, cuma yang masih menunjuk ke mod Pixel HQ
-$PixelKeys = [ordered]@{ 'ctrl-shift-j' = 'mod.open:company-kanban'; 'ctrl-shift-m' = 'mod.open:company-usage' }
+# hotkey Pixel HQ yang dipasang install.ps1, cuma yang masih menunjuk ke mod Pixel HQ
+$PixelKeys = [ordered]@{ 'ctrl-shift-j' = 'mod.open:company-kanban'; 'ctrl-shift-m' = 'mod.open:company-usage'; 'ctrl-shift-i' = 'company-pane.imagePath' }
 $keysFile = Join-Path $Cfg 'keys.json'
 $k = Read-JsonObject $keysFile
 if ($null -ne $k) {
@@ -254,7 +260,7 @@ if ($null -ne $k) {
     if ($removed) {
       if (-not @($sec.PSObject.Properties).Count) { [void]$k.PSObject.Properties.Remove('layout:pixel-hq') }
       Write-JsonAtomic $keysFile $k
-      Write-Host 'Hotkey Kanban/Usage dicabut dari keys.json'
+      Write-Host 'Hotkey Pixel HQ dicabut dari keys.json'
     }
   }
 }
@@ -266,6 +272,8 @@ if ($Purge) {
     $kb = Join-Path $Cfg $f
     if (Test-Path -LiteralPath $kb -PathType Leaf) { Remove-Item -LiteralPath $kb -Force }
   }
+  $kbImg = Join-Path $Cfg 'pixel-hq-kanban-img'
+  if (Test-Path -LiteralPath $kbImg) { Remove-Item -LiteralPath $kbImg -Recurse -Force }
   if (Test-Path -LiteralPath $state) { Remove-Item -LiteralPath $state -Recurse -Force }
   Write-Host 'Data kanban dan riwayat usage dihapus'
 } else {

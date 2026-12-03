@@ -305,6 +305,14 @@ def check_terminal():
         info("pixel-hq-task gak ada di PATH (dipasang install.sh ke ~/.local/bin)")
     if not shutil.which("python3"):
         bad("python3 gak ada: hook aktivitas dan statusLine gak jalan")
+    if platform.system() == "Linux":
+        tools = [t for t in ("xclip", "wl-paste") if shutil.which(t)]
+        if tools:
+            ok(f"pratinjau tempelan dan hotkey gambar: {', '.join(tools)}")
+        else:
+            warn("xclip dan wl-paste gak ada: pratinjau gambar tempel, gambar di kanban, dan hotkey gambar gak jalan "
+                 "(Claude Code juga butuh salah satunya buat tempel gambar)",
+                 "sudo apt install xclip (atau wl-clipboard)")
 
 
 def check_wsl():

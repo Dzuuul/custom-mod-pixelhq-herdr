@@ -1,8 +1,9 @@
 import { View, div, svg, image } from "gpui-kit";
-import { h_flex, InputState, Input } from "gpui-base";
-import { panes, props, run, theme, home, layout, shared, setShared, appHome, readTextFile, writeTextFile } from "herdr";
+import { h_flex, v_flex, InputState, Input, HoverCard } from "gpui-base";
+import { panes, props, run, theme, home, layout, shared, setShared, appHome, readTextFile, writeTextFile, window, focused, checking, terminals, nextCommand, notify, exec, hc } from "herdr";
 import { agentOf, duckMood, duckWidth, mood } from "./duck.js";
 import { uniqueName } from "./names.js";
+import { createTempel, shotsOf, scan, forget, fit, openShot, isClaude, visionCost, tierOf, TIERS, num, sizeText, saveClip, quotePath, restoreCommand, WHY } from "./tempel.js";
 
 const MONO = "JetBrains Mono";
 
@@ -66,6 +67,141 @@ export default class CompanyPane extends View {
     this.input = InputState.new({ placeholder: "" });
     this.input.on("submit", (_e, cx) => this.commit(cx));
     this.input.on("blur", (_e, cx) => { if (this.editing) { this.editing = null; cx.notify(); } });
+    // pratinjau gambar yang ditempel ke Claude Code (tempel.js)
+    this.tempel = createTempel();
+    this.scanning = false;
+    this.slow = 0;
+    this.term = null;
+    if (!checking()) cx.timer.every(700, (cx) => this.watchPaste(cx));
+    // hotkey company-pane.imagePath (ctrl-shift-i): sampai ke semua header yang kelihatan, cuma yang panelnya fokus yang jalan
+    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (c === "imagePath") await this.imagePath(cx).catch(() => {}); } });
+  }
+
+  async close() { await forget(this.tempel); }
+
+  // Terminal yang pegang keyboard di jendela yang aktif: dibaca tiap 0,7 detik, karena Ctrl+V cuma bisa ke situ.
+  // Gak fokus tapi masih ada pratinjau: tiap ~3 detik, cuma buat membuang yang sudah dikirim.
+  watchPaste(cx) {
+    if (this.scanning) return;
+    const p = this.me();
+    const term = p?.terminal ?? null;
+    if (this.term && this.term !== term) {
+      const old = this.term;
+      this.term = null;
+      cx.spawn(async (cx) => { await forget(this.tempel, old); cx.notify(); });
+      return;
+    }
+    if (!term) return;
+    if (!isClaude(p)) {
+      // Claude Code keluar dan terminalnya balik ke shell: pratinjaunya ikut dibuang
+      if (this.tempel.seen.has(term)) cx.spawn(async (cx) => { await forget(this.tempel, term); cx.notify(); });
+      return;
+    }
+    this.term = term;
+    const w = window();
+    const live = Boolean(focused()?.terminal === term && w?.active && w?.visible !== false);
+    const baseline = !this.tempel.seen.has(term);
+    if (!live && !baseline && !(shotsOf(this.tempel, term).length && ++this.slow % 4 === 0)) return;
+    this.scanning = true;
+    cx.spawn(async (cx) => {
+      try { if (await scan(this.tempel, term, live, Date.now(), () => cx.read_from_clipboard())) cx.notify(); }
+      catch {}
+      finally { this.scanning = false; }
+    });
+  }
+
+  // Simpan gambar di clipboard ke file, lalu tempel jalurnya (tanpa Enter) di terminal panel ini. Buat agent atau
+  // program yang gak bisa membaca gambar dari clipboard. Isi clipboard dipinjam sebentar buat jalurnya, lalu
+  // gambarnya dikembalikan.
+  async imagePath(cx) {
+    const term = this.me()?.terminal;
+    if (!term || focused()?.terminal !== term) return;
+    const warn = (body) => { try { notify({ title: "Gambar belum ditempel", body, level: "warning", timeout: 8000 }); } catch {} };
+    const r = await saveClip();
+    if (r.src) { run("terminal.paste"); return; }   // clipboard berisi file yang disalin: Herdr menempelkan jalurnya sendiri
+    if (!r.path) { warn(r.why === WHY.empty ? "Clipboard gak berisi gambar." : `Gambar gak bisa disimpan: ${r.why}.`); return; }
+    const platform = window()?.platform ?? "linux";
+    const remote = term.includes("/");
+    let path = r.path;
+    if (remote) {
+      // terminal di mesin lain: kirim filenya ke sana dulu, yang ditempel jalur di mesin itu
+      const put = await hc(["put", term, r.path, "--json"]).catch(() => null);
+      try { path = put?.code === 0 ? JSON.parse(put.stdout).path : null; } catch { path = null; }
+      if (!path) { warn(`Gagal mengirim gambarnya ke ${term.split("/")[0]}. File-nya ada di ${r.path}`); return; }
+    }
+    if (focused()?.terminal !== term) { warn(`Fokus sudah pindah. File-nya ada di ${path}`); return; }
+    cx.write_to_clipboard(quotePath(path, remote ? "linux" : platform));
+    run("terminal.paste");
+    const [cmd, args] = restoreCommand(platform, r.path, r.type);
+    exec(cmd, args, { timeout: 10000 }).catch(() => {});
+  }
+
+  modelOf(term) {
+    const L = terminals().find((k) => k.address === term)?.labels ?? {};
+    return L["agent.model"] ?? L["claude.model"] ?? "";
+  }
+
+  // Pratinjau tempelan di header: gambar jadi thumbnail, teks jadi chip. Kartu yang muncul waktu disorot berisi
+  // gambar yang lebih besar plus ukuran dan perkiraan token, atau isi teksnya.
+  thumbs(t, pane, shots, model) {
+    const H = 28;
+    const list = shots.slice(-5);
+    const warnColor = t.blocked ?? "#e8744f";
+    const tier = tierOf(model);
+    const card = (...rows) => v_flex().p(8).gap(6).bg(t.popover).border_1().border_color(t.border).children(rows.filter(Boolean));
+    const meta = (...kids) => h_flex().gap(10).font_family(MONO).text_size(10.5).text_color(t.muted).children(kids.filter(Boolean));
+    const none = (id, s, label) => div().id(id).flex_none().w(24).h(H).flex().items_center().justify_center().border_1().border_color(t.border)
+      .font_family(MONO).font_bold().text_size(9).text_color(t.dim)
+      .tooltip(`${label}: pratinjau gak ada, ${s.why}`)
+      .child(s.kind === "text" ? `≡${s.id}` : `#${s.id}`);
+    return h_flex().flex_none().gap(4).items_center()
+      .when(shots.length > list.length, el => el.child(div().font_family(MONO).text_size(10).text_color(t.dim).child(`+${shots.length - list.length}`)))
+      .children(list.map((s) => {
+        const id = `tp-${pane}-${s.kind ?? "image"}-${s.id}`;
+        if (s.kind === "text") {
+          const label = `TEKS #${s.id}`;
+          if (s.text === null || s.text === undefined) return none(id, s, label);
+          const all = s.text.split("\n");
+          const shown = all.slice(0, 24);
+          const more = all.length - shown.length;
+          const trigger = div().id(id).flex_none().h(H).px(5).flex().flex_col().justify_center().items_center()
+            .bg(t.chrome).border_1().border_color(t.border).cursor_pointer()
+            .hover((st) => st.border_color(t.accent))
+            .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(s.text); })
+            .font_family(MONO).text_size(8.5).text_color(t.dim)
+            .child(div().font_bold().text_color(t.foreground).child(`≡ ${s.id}`))
+            .child(`${num(all.length)} brs`);
+          return HoverCard.new(`${id}-card`).open_delay(150).trigger(trigger).content(card(
+            meta(div().font_bold().text_color(t.foreground).child(label), `${num(all.length)} baris`, `${num(s.chars ?? s.text.length)} karakter`,
+              div().flex_1(), div().text_color(t.dim).child("klik: salin lagi")),
+            v_flex().w(560).p(6).bg(t.chrome).font_family(MONO).text_size(10).text_color(t.foreground)
+              .children(shown.map((l) => div().truncate().child(l.replace(/\t/g, "  ") || " ")))
+              .when(more > 0 || s.cut, el => el.child(div().text_color(t.dim).child(more > 0 ? `… ${num(more)} baris lagi` : "… dipotong")))));
+        }
+        const label = `GAMBAR #${s.id}`;
+        if (!s.file) return none(id, s, label);
+        const sm = fit(s.w, s.h, 72, H - 2);
+        const big = fit(s.w, s.h, 560, 380);
+        const cost = visionCost(s.w, s.h, s.bytes, tier);
+        const trigger = div().id(id).flex_none().relative().w(sm.w + 2).h(H).flex().items_center().justify_center()
+          .bg(t.chrome).border_1().border_color(t.border).cursor_pointer()
+          .hover((st) => st.border_color(t.accent))
+          .on_click((_e, cx) => { cx.stop_propagation(); openShot(s); })
+          .child(image(s.file).w(sm.w).h(sm.h))
+          .child(div().absolute().right(0).bottom(0).px(2).bg("#11111bcc")
+            .font_family(MONO).font_bold().text_size(8).text_color("#cdd6f4").child(String(s.id)))
+          .when(Boolean(cost?.tooWide || cost?.tooHeavy), el => el.child(div().absolute().left(0).top(0).w(5).h(5).bg(warnColor)));
+        return HoverCard.new(`${id}-card`).open_delay(150).trigger(trigger).content(card(
+          image(s.file).w(big.w).h(big.h),
+          meta(div().font_bold().text_color(t.foreground).child(label), s.w ? `${s.w}×${s.h}` : null, s.bytes ? sizeText(s.bytes) : null,
+            div().flex_1(), div().text_color(t.dim).child("klik: buka ukuran penuh")),
+          cost && meta(
+            div().text_color(t.foreground).child(`≈${num(cost.tokens)} token`),
+            cost.resized ? `Claude melihatnya ${cost.w}×${cost.h}: tulisan kecil bisa gak kebaca` : "dilihat Claude di ukuran asli",
+            tier === TIERS.standard ? div().text_color(t.dim).child("(model lama)") : null),
+          cost?.tooWide && meta(div().text_color(warnColor).child("melewati batas API: maksimal 8000 px per sisi")),
+          cost?.tooHeavy && meta(div().text_color(warnColor).child("melewati batas API: maksimal 10 MB (setelah base64)"))));
+      }));
   }
 
   start(field, pane, current, cx) {
@@ -129,6 +265,7 @@ export default class CompanyPane extends View {
       : st === "blocked" ? chip("nunggu kamu", t.blocked ?? "#e8744f", bang(t.blocked ?? "#e8744f"))
       : st === "done" ? chip("kelar", t.done ?? "#8ec07c", tick(t.done ?? "#8ec07c"))
       : species ? chip("lagi santai", t.dim ?? "#9a8f86") : null;
+    const shots = p.terminal ? shotsOf(this.tempel, p.terminal) : [];
     const edit = (field, el, width) => this.editing?.pane === pane && this.editing.field === field
       ? div().id(`pe-${pane}-${field}`).flex_none().w(width).h(22).px(6).flex().items_center().relative()
           .children(notch(t.chrome, [0, 0, 0, 0]))
@@ -161,6 +298,7 @@ export default class CompanyPane extends View {
           .font_family(MONO).font_bold().text_size(9.5).text_color("#b4befe")
           .child((custom.role ?? ROLE(p)).toUpperCase()), 120)))
       .child(div().flex_1().truncate().font_family(MONO).text_size(11).text_color(t.dim).child(folder(p.cwd)))
+      .when(shots.length > 0, el => el.child(this.thumbs(t, pane, shots, this.modelOf(p.terminal))))
       .when(Boolean(status), el => el.child(status))
       .when(this.hovered, el => el
         .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))

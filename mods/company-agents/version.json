@@ -1,1 +1,1 @@
-{"version":"2.6.0","type":"normal","notes":"Baru: cek Git per proyek, daftar server dev, prompt tersimpan, dan peringatan konteks hampir penuh. Antrean kanban sekarang nunggu kalau stafnya lagi nanya.","base":"pixel-hq 1.8.4"}
+{"version":"2.7.0","type":"normal","notes":"Baru: pratinjau gambar dan teks yang ditempel ke Claude Code (dengan perkiraan token gambar), gambar di task kanban, dan hotkey Ctrl+Shift+I buat menempel gambar sebagai jalur file.","base":"pixel-hq 1.8.4"}

@@ -26,7 +26,27 @@ const staffName = (a) => {
   const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
   return a.pane_name || clean(a.title) || a.program?.name || a.address;
 };
-const textOf = (t) => (t.detail ? `${t.title}\n\n${t.detail}` : t.title);
+// Gambar lampiran task (task.images, file di pixel-hq-kanban-img/ relatif ke folder Herdr) ditulis sebagai jalur
+// file di akhir prompt, biar agent membukanya sendiri.
+export const imagesOf = (t) => (Array.isArray(t?.images) ? t.images.map((x) => x?.file).filter((f) => typeof f === "string" && f) : []);
+export const textOf = (t, paths = imagesOf(t).map((f) => `${appHome()}/${f}`)) => {
+  const base = t.detail ? `${t.title}\n\n${t.detail}` : t.title;
+  return paths.length ? `${base}\n\nGambar lampiran (buka file-nya):\n${paths.join("\n")}` : base;
+};
+// Prompt buat terminal `address`. Terminal di mesin lain (vps/t7) gak bisa membuka file di komputer ini: gambarnya
+// dikirim ke sana dulu (hc put), yang ditulis jalur di mesin itu.
+async function promptFor(t, address) {
+  const files = imagesOf(t);
+  if (!files.length || !String(address).includes("/")) return textOf(t);
+  const paths = [];
+  for (const f of files) {
+    const r = await hc(["put", address, `${appHome()}/${f}`, "--json"]).catch(() => null);
+    let p = null;
+    try { p = r?.code === 0 ? JSON.parse(r.stdout).path : null; } catch {}
+    if (p) paths.push(p);
+  }
+  return textOf(t, paths);
+}
 const PRI = { tinggi: 0, normal: 1, rendah: 2 };
 export const sortTasks = (a, b) => (PRI[a.priority ?? "normal"] - PRI[b.priority ?? "normal"]) || ((a.order ?? a.created) - (b.order ?? b.created));
 export const fmtDur = (ms) => {
@@ -269,7 +289,7 @@ export class KanbanEngine {
             else missed(t, "Gagal atur model/effort");
           } else if (free) {
             const m = meterOf(free.address);
-            const r = await hc(["send", free.address, textOf(t)]).catch(() => null);
+            const r = await hc(["send", free.address, await promptFor(t, free.address)]).catch(() => null);
             if (r && r.code === 0) {
               t.agent = free.address; t.sentAt = now; t.seen = false; t.tries = 0; t.costStart = m.cost ?? 0; t.tokStart = m.tok ?? 0;
               claimed.add(free.address); note(t, `Dikirim ke ${name(free)}`); changed = true;
@@ -277,7 +297,10 @@ export class KanbanEngine {
           } else if (staged) note(t, `Nunggu ${name(staged)} kosong…`);
           else if (want) note(t, `Nunggu ${name(want)} kosong…`);
           else if (newTab) {
-            run("tab.new", { space: t.space, name: t.title.slice(0, 40), argv: newAgentArgv(t), task: textOf(t) });
+            // space di mesin lain: agent barunya gak bisa membuka gambar di komputer ini, jadi jalurnya gak ditulis
+            let far = false;
+            try { far = imagesOf(t).length > 0 && Boolean(spaces().find((s) => s.id === t.space)?.machine); } catch {}
+            run("tab.new", { space: t.space, name: t.title.slice(0, 40), argv: newAgentArgv(t), task: far ? textOf(t, []) : textOf(t) });
             t.sentAt = now; t.byTab = t.title.slice(0, 40); note(t, "Buka agent Claude baru"); changed = true;
           } else note(t, "Nunggu staf di space ini kosong…");
           continue;

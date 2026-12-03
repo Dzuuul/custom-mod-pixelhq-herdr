@@ -5,6 +5,7 @@
 - skrip Windows (.ps1, .cmd) ASCII saja (PowerShell 5.1 membacanya sebagai ANSI) dan gak ada BOM di file lain
 - semua file JSON di layouts/, themes/, mods/ valid; version.json punya versi x.y.z
 - state.js di company-status, company-usage, dan company-agents sama persis (mod gak bisa saling impor)
+- clipimg.js di company-pane dan company-kanban sama persis (alasannya sama)
 - skrip .sh lolos `sh -n`, skrip .py lolos kompilasi
 - .gitattributes masih mengatur akhir baris (.sh LF, .ps1/.cmd CRLF)
 """
@@ -80,6 +81,8 @@ def main() -> int:
     for other in ("mods/company-usage/state.js", "mods/company-agents/state.js"):
         if a != open(os.path.join(ROOT, other), "rb").read():
             fail(f"mods/company-status/state.js dan {other} beda (harus sama persis)")
+    if open(os.path.join(ROOT, "mods/company-pane/clipimg.js"), "rb").read() != open(os.path.join(ROOT, "mods/company-kanban/clipimg.js"), "rb").read():
+        fail("mods/company-pane/clipimg.js dan mods/company-kanban/clipimg.js beda (harus sama persis)")
 
     attrs = open(os.path.join(ROOT, ".gitattributes"), encoding="utf-8").read()
     for rule in ("*.sh text eol=lf", "*.cmd text eol=crlf", "*.ps1 text eol=crlf"):

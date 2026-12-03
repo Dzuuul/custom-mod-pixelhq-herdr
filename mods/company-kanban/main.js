@@ -2,9 +2,12 @@
 // Task yang dipindah ke "Sedang dikerjakan" dikirim otomatis ke agent di space itu oleh
 // company-status/kanban.js (mesinnya hidup terus, dialog ini cuma tampilan). Data: ~/.config/herdr-app/pixel-hq-kanban.json
 // Task juga bisa ditambah dari terminal: pixel-hq-task "judul" (pixel-hq-task.py / .ps1 di folder ini).
-import { View, div } from "gpui-kit";
+// Gambar lampiran task disalin ke ~/.config/herdr-app/pixel-hq-kanban-img/; jalurnya ikut dikirim ke agent.
+import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, agents, shared, theme, appHome, readTextFile, writeTextFile, closeOverlay, props, pickFolder, pickFiles, notify, run } from "herdr";
+import * as fs from "fs/promises";
+import { grab, copyImage, fit, openImage, abs } from "./clipimg.js";
 
 const staffName = (a) => {
   const own = (shared("pixel-hq.names") ?? {})[a.pane]?.name; // nama acak/pilihan sendiri (company-agents/names.js)
@@ -30,7 +33,13 @@ const COLS = [
 const RUNTIME = ["sentAt", "agent", "seen", "byTab", "finishedAt", "preIdx", "prevSaved", "prevModel", "prevEffort", "tries", "failed", "failedAt", "overdue", "result", "resultWanted", "resultAt",
   "startedAt", "stopWanted", "stopped", "asking", "askingSince", "askedMs", "held", "noHold", "notifyDone", "cost", "tokens", "costStart", "tokStart"];
 // Pilihan task yang boleh kosong; dibuang dulu tiap task disimpan dari form, lalu diisi lagi yang dipilih.
-const OPTIONAL = ["model", "effort", "priority", "limitMin", "limitStop", "after", "afterTitle", "target", "targetName"];
+const OPTIONAL = ["model", "effort", "priority", "limitMin", "limitStop", "after", "afterTitle", "target", "targetName", "images"];
+const IMG_DIR = "pixel-hq-kanban-img";
+const MAX_IMGS = 6;
+const imagesOf = (t) => (Array.isArray(t?.images) ? t.images.filter((x) => typeof x?.file === "string" && x.file) : []);
+// file gambar yang gak dipakai task mana pun (lagi), dari daftar `files`
+const unused = (files, tasks) => { const used = new Set(tasks.flatMap((t) => imagesOf(t).map((x) => x.file))); return files.filter((f) => !used.has(f)); };
+const unlinkAll = (files) => Promise.all(files.map((f) => fs.unlink(abs(f)).catch(() => {})));
 // Apakah `t` (lewat rantai "SETELAH") nunggu task `id`. Dipakai biar edit gak bikin task saling nunggu selamanya.
 const waitsFor = (t, id, byId) => {
   const seen = new Set();
@@ -78,6 +87,7 @@ function toMarkdown(tasks) {
         t.sentAt && t.finishedAt && `durasi ${fmtDur(t.finishedAt - t.sentAt)}`, costText(t)].filter(Boolean);
       out.push(`- [${c.id === "done" ? "x" : " "}] **${t.title}**${tags.length ? ` (${tags.join(", ")})` : ""}`);
       if (t.detail) out.push(`  ${t.detail.replace(/\n/g, "\n  ")}`);
+      for (const x of imagesOf(t)) out.push(`  - gambar: ${abs(x.file)}`);
       if (t.result) out.push(``, `  > ${t.result.slice(0, 600).replace(/\n/g, "\n  > ")}`, ``);
     }
     out.push(``);
@@ -100,6 +110,8 @@ export default class Kanban extends View {
     this.editing = null; // id task yang lagi diedit di form, atau null (form bikin task baru)
     this.open = new Set(); // kartu yang hasil kerjanya dibuka penuh
     this.msg = "";
+    this.imgs = [];    // gambar di form: { file, w, h, bytes, fresh } (fresh = baru disalin, belum milik task mana pun)
+    this.dropped = []; // gambar task yang lagi diedit yang dilepas dari form: baru dihapus waktu SIMPAN
     const load = (cx) => cx.spawn(async (cx) => {
       const raw = await readTextFile(file()).catch(() => null);
       try {
@@ -114,13 +126,81 @@ export default class Kanban extends View {
     this.detail = InputState.new({ placeholder: "Detail tambahan (opsional)" });
     this.title.on("submit", (_e, cx) => this.add(cx));
     this.detail.on("submit", (_e, cx) => this.add(cx));
+    // Ctrl+V gambar (tempelan tanpa teks) di kolom judul atau detail = lampirkan ke task
+    this.title.on("paste_other", (_e, cx) => this.pasteImage(cx));
+    this.detail.on("paste_other", (_e, cx) => this.pasteImage(cx));
+    cx.spawn(async () => this.sweepImages());
     this.title.focus();
     cx.timer.after(200, () => this.title.focus());
     const sp = spaces();
     this.spaceIdx = Math.max(0, sp.findIndex((s) => s.active));
   }
 
+  async close() { await this.discardImages(); }
+
   space() { const sp = spaces(); return sp[this.spaceIdx % Math.max(1, sp.length)] ?? null; }
+
+  // --- gambar lampiran: ditempel (Ctrl+V di judul/detail), diseret ke form, atau dipilih lewat + GAMBAR.
+  // Disalin ke pixel-hq-kanban-img/ dan baru jadi milik task waktu TAMBAH/SIMPAN.
+  imageBase() { return `${IMG_DIR}/k-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`; }
+
+  attach(results, cx) {
+    let why = null;
+    for (const r of results) {
+      if (r.file && this.imgs.length < MAX_IMGS) this.imgs.push({ file: r.file, w: r.w, h: r.h, bytes: r.bytes, fresh: true });
+      else if (r.file) { fs.unlink(abs(r.file)).catch(() => {}); why = `maksimal ${MAX_IMGS} gambar per task`; }
+      else why = r.why;
+    }
+    if (why) this.say(`Gambar gak dilampirkan: ${why}.`, cx); else cx.notify();
+  }
+
+  pasteImage(cx) {
+    cx.spawn(async (cx) => {
+      await fs.mkdir(abs(IMG_DIR), { recursive: true }).catch(() => {});
+      this.attach([await grab(this.imageBase())], cx);
+    });
+  }
+
+  async addFiles(paths, cx) {
+    await fs.mkdir(abs(IMG_DIR), { recursive: true }).catch(() => {});
+    const out = [];
+    for (const p of (paths ?? []).slice(0, MAX_IMGS)) out.push(await copyImage(p, this.imageBase()));
+    this.attach(out, cx);
+  }
+
+  pickImages(cx) {
+    cx.spawn(async (cx) => {
+      const files = await pickFiles({ prompt: "Lampirkan gambar", multiple: true }).catch(() => null);
+      if (files?.length) await this.addFiles(files, cx);
+    });
+  }
+
+  unattach(i, cx) {
+    const [x] = this.imgs.splice(i, 1);
+    if (x?.fresh) fs.unlink(abs(x.file)).catch(() => {}); else if (x) this.dropped.push(x.file);
+    cx.notify();
+  }
+
+  // Gambar baru di form yang gak jadi dipakai (batal, form ditutup, ganti ke edit task lain): file-nya dibuang.
+  async discardImages() {
+    const fresh = this.imgs.filter((x) => x.fresh).map((x) => x.file);
+    this.imgs = []; this.dropped = [];
+    await unlinkAll(fresh);
+  }
+
+  // Sekali waktu dibuka: file di pixel-hq-kanban-img/ yang gak dipakai task mana pun dan umurnya lebih dari sehari
+  // (form ditutup paksa sebelum TAMBAH) dibuang.
+  async sweepImages() {
+    const names = await fs.readdir(abs(IMG_DIR)).catch(() => null);
+    if (!names?.length) return;
+    const raw = await readTextFile(file()).catch(() => null);
+    let tasks = null;
+    try { tasks = raw ? JSON.parse(raw).tasks : []; } catch { return; }
+    if (!Array.isArray(tasks)) return;
+    const now = Date.now();
+    const old = names.filter((n) => { const ts = Number(/^k-(\d{10,})-/.exec(n)?.[1]); return ts && now - ts > 24 * 3600 * 1000; }).map((n) => `${IMG_DIR}/${n}`);
+    await unlinkAll(unused(old, tasks));
+  }
 
   // agent yang bisa dipilih di space terpilih; indeks 0 = otomatis (agent mana pun yang nganggur)
   choices() {
@@ -137,9 +217,9 @@ export default class Kanban extends View {
   say(text, cx) { this.msg = text; this.msgAt = Date.now(); cx.notify(); }
 
   // Baca-ubah-tulis papan, lalu tampilkan hasilnya. Gagal nyimpan = pesan di atas papan, bukan diam-diam.
-  change(fn, cx) {
+  change(fn, cx, then) {
     cx.spawn(async (cx) => {
-      try { const d = await mutate(fn); this.tasks = d.tasks; cx.notify(); }
+      try { const d = await mutate(fn); this.tasks = d.tasks; cx.notify(); if (then) await then(d); }
       catch (e) { this.say(`Gagal nyimpan papan: ${e?.message ?? e}`, cx); }
     });
   }
@@ -155,10 +235,11 @@ export default class Kanban extends View {
     const dep = this.afterChoices()[this.afterIdx - 1];
     if (dep) { f.after = dep.id; f.afterTitle = dep.title; }
     if (pick) { f.target = pick.address; f.targetName = this.agentLabel(pick); }
+    if (this.imgs.length) f.images = this.imgs.map(({ file, w, h, bytes }) => ({ file, w, h, bytes }));
     return { title: this.title.value().trim(), detail: this.detail.value().trim(), space: sp.id, spaceName: sp.name, ...f };
   }
 
-  resetForm() { this.editing = null; this.title.set_value(""); this.detail.set_value(""); this.afterIdx = 0; }
+  resetForm() { this.editing = null; this.title.set_value(""); this.detail.set_value(""); this.afterIdx = 0; this.imgs = []; this.dropped = []; }
 
   add(cx) {
     const sp = this.space();
@@ -172,7 +253,10 @@ export default class Kanban extends View {
 
   // Isi form dengan task yang mau diubah. Bisa buat task di Antrean dan task yang gagal/dihentikan.
   startEdit(task, cx) {
+    if (this.editing !== task.id) this.discardImages();
     this.editing = task.id;
+    this.imgs = imagesOf(task).map((x) => ({ ...x, fresh: false }));
+    this.dropped = [];
     this.title.set_value(task.title ?? "");
     this.detail.set_value(task.detail ?? "");
     const si = spaces().findIndex((s) => s.id === task.space);
@@ -190,11 +274,12 @@ export default class Kanban extends View {
     this.say(lost.length ? `Ngedit "${task.title.slice(0, 40)}". ${lost.join(" dan ")} udah gak ada, pilih lagi.` : `Ngedit "${task.title.slice(0, 40)}". SIMPAN kalau udah, BATAL buat batal.`, cx);
   }
 
-  cancelEdit(cx) { this.resetForm(); this.say("Edit dibatalin.", cx); }
+  cancelEdit(cx) { this.discardImages(); this.resetForm(); this.say("Edit dibatalin.", cx); }
 
   saveEdit(cx) {
     const id = this.editing, f = this.formFields(this.space());
-    let result = "";
+    const fresh = this.imgs.filter((x) => x.fresh).map((x) => x.file), dropped = this.dropped;
+    let result = "", saved = false;
     this.resetForm();
     cx.spawn(async (cx) => {
       try {
@@ -205,11 +290,13 @@ export default class Kanban extends View {
           for (const k of OPTIONAL) delete t[k];
           Object.assign(t, f);
           if (t.failed) t.note = "Diubah. Klik ULANGI buat kirim lagi.";
-          result = "Task disimpan.";
+          result = "Task disimpan."; saved = true;
         });
         this.tasks = d.tasks;
         this.say(result, cx);
-      } catch (e) { this.say(`Gagal nyimpan papan: ${e?.message ?? e}`, cx); }
+        // gambar yang dilepas dari task dibuang; kalau gak jadi disimpan, gambar baru yang dibuang
+        await unlinkAll(unused(saved ? dropped : fresh, d.tasks));
+      } catch (e) { this.say(`Gagal nyimpan papan: ${e?.message ?? e}`, cx); await unlinkAll(fresh); }
     });
   }
 
@@ -291,15 +378,22 @@ export default class Kanban extends View {
   }
 
   remove(id, cx) {
-    if (this.editing === id) this.resetForm();
+    if (this.editing === id) { this.discardImages(); this.resetForm(); }
+    let gone = [];
     this.change((d) => {
+      gone = d.tasks.filter((x) => x.id === id).flatMap((x) => imagesOf(x).map((g) => g.file));
       d.tasks = d.tasks.filter((x) => x.id !== id);
       for (const t of d.tasks) if (t.after === id) { delete t.after; delete t.afterTitle; }
-    }, cx);
+    }, cx, (d) => unlinkAll(unused(gone, d.tasks)));
   }
 
   clearDone(cx) {
-    this.change((d) => { d.tasks = d.tasks.filter((x) => x.column !== "done" || x.restore?.length); }, cx);
+    let gone = [];
+    this.change((d) => {
+      const keep = (x) => x.column !== "done" || x.restore?.length;
+      gone = d.tasks.filter((x) => !keep(x)).flatMap((x) => imagesOf(x).map((g) => g.file));
+      d.tasks = d.tasks.filter(keep);
+    }, cx, (d) => unlinkAll(unused(gone, d.tasks)));
   }
 
   exportBoard(cx) {
@@ -325,6 +419,8 @@ export default class Kanban extends View {
         const incoming = JSON.parse(raw ?? "null")?.tasks;
         if (!Array.isArray(incoming)) { this.say("File itu bukan ekspor kanban (gak ada daftar tasks).", cx); return; }
         const sp = spaces(), here = this.space();
+        // gambar lampiran cuma ikut kalau file-nya ada di komputer ini (ekspor dari sini juga)
+        const haveImg = new Set((await fs.readdir(abs(IMG_DIR)).catch(() => [])).map((n) => `${IMG_DIR}/${n}`));
         let added = 0, moved = 0;
         const d = await mutate((d) => {
           added = 0; moved = 0; // mutate bisa mengulang fungsi ini kalau mesin kanban nulis di sela-selanya
@@ -334,6 +430,11 @@ export default class Kanban extends View {
             const t = { ...src };
             for (const k of RUNTIME) delete t[k];
             delete t.restore; delete t.target; delete t.targetName; // alamat terminal beda di tiap komputer
+            if (t.images !== undefined) {
+              const imgs = imagesOf(t).filter((x) => haveImg.has(x.file));
+              if (imgs.length < (Array.isArray(t.images) ? t.images.length : 1)) t.note = `${t.note ? `${t.note}. ` : ""}Gambar lampiran gak ikut (file-nya gak ada di komputer ini)`;
+              if (imgs.length) t.images = imgs; else delete t.images;
+            }
             if (!t.id) t.id = `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
             // space dicocokkan lewat nama; kalau gak ada, pakai space yang lagi dipilih
             const same = sp.find((s) => s.id === t.space) ?? sp.find((s) => s.name === t.spaceName);
@@ -362,6 +463,25 @@ export default class Kanban extends View {
     return div().px(6).h(16).flex().items_center().bg(t.raised).rounded(3).text_size(9.5).font_family(MONO).text_color(color).child(text);
   }
 
+  // Thumbnail gambar lampiran. Klik = buka di penampil gambar; seret ke terminal = jalurnya diketik di sana.
+  // removable: di form, ada tombol × buat melepasnya.
+  imageRow(key, list, removable) {
+    const t = theme();
+    return h_flex().gap(5).flex_wrap().children(list.map((x, i) => {
+      const sz = fit(x.w, x.h, 88, 42);
+      return div().id(`img-${key}-${i}`).relative().flex_none().w(sz.w + 4).h(46).flex().items_center().justify_center()
+        .bg(t.background).border_1().border_color(t.border).rounded(3).cursor_pointer()
+        .hover((st) => st.border_color(t.accent))
+        .tooltip(`${x.w && x.h ? `${x.w}×${x.h}. ` : ""}Klik buat buka, seret ke terminal buat menempel jalurnya`)
+        .on_click((_e, cx) => { cx.stop_propagation(); openImage(x.file); })
+        .drag_paths([abs(x.file)])
+        .child(image(x.file).w(sz.w).h(sz.h))
+        .when(removable, (el) => el.child(div().id(`imgx-${key}-${i}`).absolute().top(0).right(0).w(15).h(15).flex().items_center().justify_center()
+          .bg("#11111bdd").text_size(11).font_bold().text_color("#f38ba8").cursor_pointer()
+          .tooltip("Lepas gambar ini dari task").on_click((_e, cx) => { cx.stop_propagation(); this.unattach(i, cx); }).child("×")));
+    }));
+  }
+
   card(task) {
     const t = theme(), i = COLS.findIndex((c) => c.id === task.column), now = Date.now();
     const list = sortedIn(this.tasks, task.column), pos = list.indexOf(task);
@@ -387,6 +507,7 @@ export default class Kanban extends View {
         .when(editing, (el) => el.child(this.tag("LAGI DIEDIT", "#89b4fa")))
         .child(div().flex_1().min_w(0).text_size(12.5).font_semibold().text_color(t.foreground).child(task.title)))
       .when(Boolean(task.detail), (el) => el.child(div().text_size(11).text_color(t.muted).child(task.detail)))
+      .when(imagesOf(task).length > 0, (el) => el.child(this.imageRow(task.id, imagesOf(task), false)))
       .child(h_flex().gap(6).items_center().flex_wrap()
         .child(this.tag(task.spaceName ?? "?", t.accent))
         .when(Boolean(task.priority && task.priority !== "normal"), (el) => el.child(this.tag(task.priority === "tinggi" ? "▲ TINGGI" : "▼ RENDAH", PRI_COLOR[task.priority])))
@@ -460,6 +581,11 @@ export default class Kanban extends View {
     const dep = deps[this.afterIdx - 1];
     const afterBtn = cyc("pilih-setelah", `SETELAH: ${dep ? dep.title.slice(0, 18) : "-"} ▾`, this.afterIdx,
       "Task ini baru dikirim setelah task yang dipilih masuk Selesai. Klik buat ganti.", () => { this.afterIdx = (this.afterIdx + 1) % (this.afterChoices().length + 1); }, "#89dceb");
+    const n = this.imgs.length;
+    const imgBtn = div().id("lampir-gambar").h(30).px(10).flex().items_center().cursor_pointer().bg(t.raised).rounded(5).text_size(11)
+      .text_color(n ? "#94e2d5" : t.muted).hover((st) => st.bg(t.hover))
+      .tooltip(`Lampirkan gambar ke task (maksimal ${MAX_IMGS}): pilih file, tempel gambar (Ctrl+V di kolom judul atau detail), atau seret file gambar ke form. Jalur file-nya ikut dikirim ke agent bersama task.`)
+      .on_click((_e, cx) => this.pickImages(cx)).child(n ? `GAMBAR: ${n} +` : "+ GAMBAR");
     const addBtn = h_flex().gap(6)
       .when(Boolean(this.editing), (el) => el.child(div().id("batal-edit").h(30).px(10).flex().items_center().cursor_pointer().bg(t.raised).text_color(t.muted).rounded(5).text_size(11).font_bold()
         .hover((s) => s.bg(t.hover)).tooltip("Batal ngedit, form kosong lagi").on_click((_e, cx) => this.cancelEdit(cx)).child("BATAL")))
@@ -471,10 +597,13 @@ export default class Kanban extends View {
         .child(h_flex().gap(6).child(modelBtn).child(effortBtn))
         .child(h_flex().gap(6).child(priBtn).child(limitBtn))
         .when(this.limitIdx > 0, (el) => el.child(h_flex().gap(6).child(overBtn)))
-        .child(h_flex().gap(6).child(afterBtn).child(div().flex_1()).child(addBtn))
+        .child(h_flex().gap(6).child(afterBtn).child(imgBtn).child(div().flex_1()).child(addBtn))
       : v_flex().gap(8)
         .child(h_flex().gap(8).items_center().child(field(this.title)).child(field(this.detail, 260)).child(addBtn))
-        .child(h_flex().gap(6).items_center().flex_wrap().child(spaceBtn).child(agentBtn).child(modelBtn).child(effortBtn).child(priBtn).child(limitBtn).when(this.limitIdx > 0, (el) => el.child(overBtn)).child(afterBtn));
+        .child(h_flex().gap(6).items_center().flex_wrap().child(spaceBtn).child(agentBtn).child(modelBtn).child(effortBtn).child(priBtn).child(limitBtn).when(this.limitIdx > 0, (el) => el.child(overBtn)).child(afterBtn).child(imgBtn));
+    const formBox = form
+      .when(n > 0, (el) => el.child(this.imageRow("form", this.imgs, true)))
+      .on_drop((e, cx) => { const paths = e?.paths ?? []; if (paths.length) cx.spawn(async (cx) => this.addFiles(paths, cx)); });
     const column = (c, full) => {
       const list = sortedIn(this.tasks, c.id), failed = list.filter((x) => x.failed && !x.stopped).length, asking = list.filter((x) => x.asking && !x.failed).length;
       return v_flex().flex_1().h_full().min_w(0).gap(8).p(8).bg(t.background).rounded(8)
@@ -495,7 +624,7 @@ export default class Kanban extends View {
       ? v_flex().flex_1().min_h(0).gap(8).child(chips).child(column(COLS.find((c) => c.id === this.col) ?? COLS[0], false))
       : h_flex().flex_1().min_h(0).items_stretch().gap(10).children(COLS.map((c) => column(c, true)));
     const root = v_flex().size_full().bg(t.chrome).p(compact ? 10 : 14).gap(compact ? 8 : 12).font_family(MONO).text_color(t.foreground);
-    return (compact ? root : root.border_1().border_color(t.border).rounded(10)).child(header).child(form)
+    return (compact ? root : root.border_1().border_color(t.border).rounded(10)).child(header).child(formBox)
       .when(Boolean(this.msg), (el) => el.child(div().text_size(11).text_color("#a6e3a1").child(this.msg)))
       .child(body);
   }

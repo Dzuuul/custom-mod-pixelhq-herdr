@@ -27,14 +27,15 @@ for d in "$HERE"/mods/company-*; do
 done
 rm -rf "$CFG/mods/company-music"   # MusicBox sengaja dihilangin di versi ini
 
-# 2b. hotkey Kanban dan Usage, cuma aktif di layout pixel-hq (bagian "layout:pixel-hq" di keys.json).
+# 2b. hotkey Kanban, Usage, dan "gambar jadi jalur file", cuma aktif di layout pixel-hq (bagian "layout:pixel-hq" di keys.json).
 # Tombol yang udah kamu pakai buat hal lain gak ditimpa.
 python3 - "$CFG/keys.json" <<'PY'
 import json, os, sys
-KEYS = {"ctrl-shift-j": "mod.open:company-kanban", "ctrl-shift-m": "mod.open:company-usage"}
+KEYS = {"ctrl-shift-j": "mod.open:company-kanban", "ctrl-shift-m": "mod.open:company-usage", "ctrl-shift-i": "company-pane.imagePath"}
+LABEL = {"ctrl-shift-j": "kanban", "ctrl-shift-m": "usage", "ctrl-shift-i": "gambar jadi jalur file"}
 p = sys.argv[1]
 def skip(why):
-    print(why + ": hotkey Kanban/Usage dilewati")
+    print(why + ": hotkey Pixel HQ dilewati")
     sys.exit(0)
 try:
     with open(p, encoding="utf-8") as fh:
@@ -65,7 +66,7 @@ if added:
         json.dump(d, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
     os.replace(tmp, p)
-    print("Hotkey dipasang: " + ", ".join("%s = %s" % (k, KEYS[k].split(":")[1]) for k in added))
+    print("Hotkey dipasang: " + ", ".join("%s = %s" % (k, LABEL[k]) for k in added))
 for s in skipped:
     print("Hotkey dilewati: " + s)
 PY

@@ -1,6 +1,6 @@
 // Tes mesin kanban (company-status/kanban.js): kirim sekali, STOP, model/effort, gabung tulisan dialog. Jalankan: sh tests/run-js.sh
 import { M, reset } from "./mock.js";
-import { KanbanEngine, patchOf, mergeInto, newAgentArgv } from "./kanban.js";
+import { KanbanEngine, patchOf, mergeInto, newAgentArgv, textOf, imagesOf } from "./kanban.js";
 
 const FILE = "/cfg/pixel-hq-kanban.json";
 let failed = 0, passed = 0;
@@ -117,6 +117,30 @@ ok(JSON.stringify(newAgentArgv({})) === JSON.stringify(["claude"]), "argv bawaan
   M.agents[0].status = "idle"; await e.tick();
   const t = board()[0];
   ok(t.column === "done" && t.finishedAt && sends("t1").length === 1, "alur normal: sekali kirim lalu selesai");
+}
+
+// Gambar lampiran: jalurnya ditulis di akhir prompt; terminal di mesin lain dapat salinannya lewat hc put dulu
+{
+  const img = { images: [{ file: "pixel-hq-kanban-img/k-1-ab.png", w: 10, h: 10 }, { file: "" }, null] };
+  ok(JSON.stringify(imagesOf(img)) === JSON.stringify(["pixel-hq-kanban-img/k-1-ab.png"]) && imagesOf({}).length === 0, "imagesOf: cuma entri yang valid");
+  ok(textOf({ title: "A", detail: "B" }) === "A\n\nB", "tanpa gambar: prompt gak berubah");
+  ok(textOf({ title: "A", ...img }) === "A\n\nGambar lampiran (buka file-nya):\n/cfg/pixel-hq-kanban-img/k-1-ab.png", "gambar: jalur absolut di akhir prompt");
+
+  reset();
+  M.agents = [{ address: "t1", pane: "p1", space: "s1", status: "idle", app: "claude-code", program: { name: "Claude Code" } }];
+  put([task({ ...img })]);
+  await new KanbanEngine().tick();
+  ok(sends("t1").length === 1 && sends("t1")[0][2].endsWith("\n/cfg/pixel-hq-kanban-img/k-1-ab.png"), "terminal lokal: jalur lokal dikirim");
+  ok(!M.calls.some((c) => c[0] === "put"), "terminal lokal: gak pakai hc put");
+
+  reset();
+  M.agents = [{ address: "vps/t7", pane: "p7", space: "s1", status: "idle", app: "claude-code", program: { name: "Claude Code" } }];
+  M.hcOut = (args) => (args[0] === "put" ? JSON.stringify({ bytes: 10, path: "/home/u/.local/state/herdr-core/default/files/t7/k-1-ab.png" }) : undefined);
+  put([task({ ...img })]);
+  await new KanbanEngine().tick();
+  const puts = M.calls.filter((c) => c[0] === "put");
+  ok(puts.length === 1 && puts[0][1] === "vps/t7" && puts[0][2] === "/cfg/pixel-hq-kanban-img/k-1-ab.png", "mesin lain: gambar dikirim lewat hc put");
+  ok(sends("vps/t7").length === 1 && sends("vps/t7")[0][2].endsWith("\n/home/u/.local/state/herdr-core/default/files/t7/k-1-ab.png"), "mesin lain: jalur di mesin itu yang ditulis");
 }
 
 print(`${passed} lolos, ${failed} gagal`);

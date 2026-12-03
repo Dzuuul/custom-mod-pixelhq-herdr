@@ -85,13 +85,15 @@ rm -f "$HOME/.claude/pixel-hq-statusline.sh"
 leave_layout
 for d in "$CFG"/mods/company-*; do [ -d "$d" ] && rm -rf "$d"; done
 rm -f "$CFG/layouts/pixel-hq.json" "$CFG/themes/pixel-hq.json"
+rm -rf "$CFG/pixel-hq-tempel"   # salinan gambar yang ditempel ke Claude Code (cuma cache)
+rm -rf "$CFG/pixel-hq-gambar"   # gambar dari hotkey ctrl-shift-i (dibuang sendiri setelah seminggu)
 drop_task_cmd
 echo "Mod company-*, layout, dan tema pixel-hq dihapus"
-# hotkey Kanban/Usage yang dipasang install.sh, cuma yang masih menunjuk ke mod Pixel HQ
+# hotkey Pixel HQ yang dipasang install.sh, cuma yang masih menunjuk ke mod Pixel HQ
 if [ -f "$CFG/keys.json" ]; then
   python3 - "$CFG/keys.json" <<'PY'
 import json, os, sys
-KEYS = {"ctrl-shift-j": "mod.open:company-kanban", "ctrl-shift-m": "mod.open:company-usage"}
+KEYS = {"ctrl-shift-j": "mod.open:company-kanban", "ctrl-shift-m": "mod.open:company-usage", "ctrl-shift-i": "company-pane.imagePath"}
 p = sys.argv[1]
 try:
     with open(p, encoding="utf-8") as fh:
@@ -110,13 +112,14 @@ if isinstance(sec, dict) and any(sec.get(k) == a for k, a in KEYS.items()):
         json.dump(d, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
     os.replace(tmp, p)
-    print("Hotkey Kanban/Usage dicabut dari keys.json")
+    print("Hotkey Pixel HQ dicabut dari keys.json")
 PY
 fi
 
 # 3. data
 if [ "$MODE" = "purge" ]; then
   rm -f "$CFG/pixel-hq-kanban.json" "$CFG/pixel-hq-kanban-inbox.json" "$CFG/pixel-hq-kanban-inbox.json.lock"
+  rm -rf "$CFG/pixel-hq-kanban-img"
   rm -rf "$HOME/.local/state/pixel-hq"
   echo "Data kanban dan riwayat usage dihapus"
 else

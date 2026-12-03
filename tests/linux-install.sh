@@ -25,7 +25,7 @@ check "backup dibuat" 'ls "$F"/backups/herdr/sebelum-custom-pixelhq-*.tar.gz >/d
 check "mod, layout, tema disalin" '[ -f "$CFG/mods/company-kanban/main.js" ] && [ -f "$CFG/layouts/pixel-hq.json" ] && [ -f "$CFG/themes/pixel-hq.json" ]'
 check "statusLine dipasang" 'js "$F/.claude/settings.json" "\"pixel-hq-statusline\" in d[\"statusLine\"][\"command\"]"'
 check "hook aktivitas dipasang, hook punyamu tetap" 'js "$F/.claude/settings.json" "any(\"claude-activity.py\" in h[\"command\"] for g in d[\"hooks\"][\"Stop\"] for h in g[\"hooks\"]) and any(h[\"command\"] == \"echo punyaku\" for g in d[\"hooks\"][\"Stop\"] for h in g[\"hooks\"])"'
-check "hotkey Kanban dipasang, Usage dilewati (ctrl-shift-m udah kepake)" 'js "$CFG/keys.json" "d[\"layout:pixel-hq\"] == {\"ctrl-shift-j\": \"mod.open:company-kanban\"} and d[\"global\"] == {\"ctrl-shift-m\": \"app.palette\"}"'
+check "hotkey Kanban dan gambar dipasang, Usage dilewati (ctrl-shift-m udah kepake)" 'js "$CFG/keys.json" "d[\"layout:pixel-hq\"] == {\"ctrl-shift-j\": \"mod.open:company-kanban\", \"ctrl-shift-i\": \"company-pane.imagePath\"} and d[\"global\"] == {\"ctrl-shift-m\": \"app.palette\"}"'
 check "pixel-hq-task dipasang" '[ -x "$F/.local/bin/pixel-hq-task" ] && grep -q "custom Pixel HQ" "$F/.local/bin/pixel-hq-task"'
 
 sleep 1

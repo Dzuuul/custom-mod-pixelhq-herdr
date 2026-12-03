@@ -144,14 +144,15 @@ if (Test-Path -LiteralPath $ClaudeDir -PathType Container) {
   Write-Host '~/.claude gak ada: lewati statusLine dan hook Claude Code.'
 }
 
-# 4. hotkey Kanban dan Usage, cuma aktif di layout pixel-hq (bagian "layout:pixel-hq" di keys.json).
+# 4. hotkey Kanban, Usage, dan "gambar jadi jalur file", cuma aktif di layout pixel-hq (bagian "layout:pixel-hq" di keys.json).
 # Tombol yang udah kamu pakai buat hal lain gak ditimpa. Sama dengan langkah 2b di install.sh.
-$PixelKeys = [ordered]@{ 'ctrl-shift-j' = 'mod.open:company-kanban'; 'ctrl-shift-m' = 'mod.open:company-usage' }
+$PixelKeys = [ordered]@{ 'ctrl-shift-j' = 'mod.open:company-kanban'; 'ctrl-shift-m' = 'mod.open:company-usage'; 'ctrl-shift-i' = 'company-pane.imagePath' }
+$PixelKeyLabels = @{ 'ctrl-shift-j' = 'kanban'; 'ctrl-shift-m' = 'usage'; 'ctrl-shift-i' = 'gambar jadi jalur file' }
 function Set-PixelHotkeys([string]$file) {
-  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Write-Host 'keys.json belum ada (jalanin Herdr sekali dulu): hotkey Kanban/Usage dilewati'; return }
+  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Write-Host 'keys.json belum ada (jalanin Herdr sekali dulu): hotkey Pixel HQ dilewati'; return }
   $k = $null
   try { $k = [System.IO.File]::ReadAllText($file, $utf8) | ConvertFrom-Json } catch { $k = $null }
-  if ($k -isnot [System.Management.Automation.PSCustomObject]) { Write-Host 'keys.json gak kebaca sebagai objek JSON: hotkey Kanban/Usage dilewati' -ForegroundColor Yellow; return }
+  if ($k -isnot [System.Management.Automation.PSCustomObject]) { Write-Host 'keys.json gak kebaca sebagai objek JSON: hotkey Pixel HQ dilewati' -ForegroundColor Yellow; return }
   $secProp = $k.PSObject.Properties['layout:pixel-hq']
   $sec = if ($secProp -and $secProp.Value -is [System.Management.Automation.PSCustomObject]) { $secProp.Value } else { [pscustomobject]@{} }
   $added = @()
@@ -168,7 +169,7 @@ function Set-PixelHotkeys([string]$file) {
     }
     if ($used) { Write-Host "Hotkey dilewati: $key (udah dipakai di $used)" -ForegroundColor Yellow; continue }
     $sec | Add-Member -NotePropertyName $key -NotePropertyValue $act -Force
-    $added += "$key = $($act.Split(':')[1])"
+    $added += "$key = $($PixelKeyLabels[$key])"
   }
   if (-not $added.Count) { return }
   if ($secProp) { $secProp.Value = $sec } else { $k | Add-Member -NotePropertyName 'layout:pixel-hq' -NotePropertyValue $sec }

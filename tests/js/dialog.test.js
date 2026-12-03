@@ -33,5 +33,11 @@ const saved = JSON.parse(M.files.get("/cfg/k.json")).tasks;
 ok(saved.length === 2 && saved[0].sentAt === 5 && saved[1].id === "b", "klik dialog gak hilang dan tulisan mesin gak ketimpa");
 ok(d.tasks.length === 2, "mutate mengembalikan isi yang disimpan");
 
+// gambar lampiran: file yang gak dipakai task mana pun lagi (yang boleh dihapus)
+const img = new Function(`${grab("const imagesOf =", "\n")}${grab("const unused =", "\n")}return { imagesOf, unused };`)();
+const tasks = [{ id: "a", images: [{ file: "pixel-hq-kanban-img/a.png" }] }, { id: "b", images: [{ file: "pixel-hq-kanban-img/b.png" }, { file: 5 }] }, { id: "c" }];
+ok(JSON.stringify(img.imagesOf(tasks[1])) === JSON.stringify([{ file: "pixel-hq-kanban-img/b.png" }]) && img.imagesOf(tasks[2]).length === 0, "imagesOf: entri rusak dilewati");
+ok(JSON.stringify(img.unused(["pixel-hq-kanban-img/a.png", "pixel-hq-kanban-img/x.png"], tasks)) === JSON.stringify(["pixel-hq-kanban-img/x.png"]), "gambar yang masih dipakai task lain gak dihapus");
+
 print(`${passed} lolos, ${failed} gagal`);
 if (failed) imports.system.exit(1);

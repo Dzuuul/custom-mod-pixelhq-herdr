@@ -19,9 +19,11 @@ antarmuka berbahasa Indonesia santai, papan kanban yang bisa menyuruh agent kerj
 | **Papan Kanban** (dialog 3 kolom + panel kanan) dan mesin yang mengirim task ke staf, dengan **EDIT**, **STOP**, dan **LIHAT** di kartu | `company-kanban`, `company-status/kanban.js`, `layouts/pixel-hq.json` |
 | Kanban yang **tahu kapan berhenti**: task ditahan kalau usage Claude hampir habis, kartu **PERLU JAWABAN** kalau staf nanya balik, batas waktu yang bisa menghentikan agent, dan biaya/token per task | `company-status/kanban.js`, `company-kanban` |
 | **`pixel-hq-task`**: tambah task ke kanban dari terminal, skrip, atau agent | `company-kanban/pixel-hq-task.*`, `install.sh`/`install.ps1` |
-| **Hotkey** `Ctrl+Shift+J` (Kanban) dan `Ctrl+Shift+M` (Usage), tampil juga di lembar HOTKEY | `install.sh`/`install.ps1` (`keys.json`), `company-hotkeys` |
+| **Hotkey** `Ctrl+Shift+J` (Kanban), `Ctrl+Shift+M` (Usage), dan `Ctrl+Shift+I` ([gambar jadi jalur file](#hotkey-gambar-jadi-jalur-file)), tampil juga di lembar HOTKEY | `install.sh`/`install.ps1` (`keys.json`), `company-hotkeys` |
 | Tombol **KANBAN** di bar atas dan status bar (dengan jumlah task jalan, nanya balik, ditahan, dan gagal) | `company-tabs`, `company-status` |
 | **Usage Claude Code**: chip `SESI`/`MINGGU` di status bar, notifikasi (bawaan 80% dan 95%, bisa diganti), dialog riwayat dan pemakaian per staf | `company-status`, `company-usage`, `company-agents/claude-statusline.sh` |
+| **[Pratinjau tempelan](#pratinjau-tempelan-di-claude-code)** di Claude Code: thumbnail `[Image #N]` dengan ukuran dan perkiraan token, dan isi `[Pasted text #N]` | `company-pane/tempel.js`, `company-pane/clipimg.js` |
+| **Gambar di task kanban**: tempel, seret, atau pilih gambar; jalurnya ikut dikirim ke agent | `company-kanban`, `company-status/kanban.js` |
 | **Updater dari repo ini**, bukan dari Pixel HQ asli, jadi tombol update gak menimpa perubahan lokal | `company-agents/updater.js` |
 | **`uninstall.sh`** untuk mencopot atau memulihkan dari backup | `uninstall.sh` |
 | **MusicBox dihapus** (tombol, hotkey, mod, area radio di rak) | `company-status`, `company-agents`, `company-hotkeys` |
@@ -134,7 +136,8 @@ Buka lewat tombol **KANBAN** (bar atas = panel kanan, status bar = dialog lebar)
    - **PRIORITAS**: `tinggi` dikirim duluan kalau beberapa task nunggu staf yang sama,
    - **BATAS**: batas waktu kerja agent (10/30/60/120 menit), lalu **LEWAT BATAS**: `ingatkan` (notifikasi + kartu
      ditandai) atau `hentikan` (agent disuruh berhenti, kartu ditandai DIHENTIKAN). Waktu nunggu jawabanmu gak dihitung,
-   - **SETELAH**: task ini baru dikirim setelah task yang dipilih masuk Selesai.
+   - **SETELAH**: task ini baru dikirim setelah task yang dipilih masuk Selesai,
+   - **+ GAMBAR**: lampirkan gambar (lihat [Gambar di task](#gambar-di-task)).
 2. **+ TAMBAH** → masuk kolom **Antrean**.
 3. **KERJAKAN ▶** → pindah ke **Sedang dikerjakan**. Mesin (jalan tiap 3 detik selama Herdr terbuka):
    - mengirim `/model` dan `/effort` bila dipilih (hanya ke sesi Claude Code), lalu task-nya, lewat `hc send`,
@@ -178,6 +181,23 @@ di folder yang kamu pilih. **IMPOR** mengambil task dari file JSON ekspor: task 
 space dicocokkan lewat nama, dan task yang tadinya jalan masuk Antrean dulu.
 
 Data task ada di `~/.config/herdr-app/pixel-hq-kanban.json` (per komputer, tidak ikut repo).
+
+### Gambar di task
+
+Lampirkan sampai 6 gambar per task (screenshot bug, desain, diagram) dengan salah satu cara ini:
+
+- **tempel** gambar (`Ctrl+V`) di kolom judul atau detail,
+- **seret** file gambar ke form,
+- klik **+ GAMBAR** buat memilih file.
+
+Thumbnail-nya muncul di bawah form (× buat melepas) dan di kartu. Klik thumbnail buat membukanya, atau seret ke terminal
+mana pun buat menempel jalurnya. Waktu task dikirim, jalur file gambarnya ditulis di akhir prompt
+("Gambar lampiran (buka file-nya): …"), dan agent membukanya sendiri. Staf di mesin lain (`vps/t7`) dapat salinannya
+lewat `hc put` dulu, jadi jalurnya jalur di mesin itu. Tab agent baru di space mesin lain belum dapat gambarnya.
+
+Gambarnya disalin ke `~/.config/herdr-app/pixel-hq-kanban-img/` dan dihapus bareng task-nya (HAPUS, BERSIHKAN).
+Gambar yang gak jadi dipakai (BATAL, form ditutup) dibuang; sisanya dibersihkan setelah sehari. EKSPOR menulis
+jalurnya; IMPOR cuma membawa gambar yang file-nya ada di komputer ini. `uninstall.sh --purge` menghapus foldernya.
 
 ### Tambah task dari terminal: `pixel-hq-task`
 
@@ -292,6 +312,47 @@ dan `PIXELHQ_HC` ke `WSLENV` milik user) dan `sh install.sh` di WSL (statusline;
 Habis itu **restart Herdr dan buka terminal baru**; terminal lama masih pakai environment lama.
 Labelnya muncul setelah Claude menggambar statusline.
 
+## Pratinjau tempelan di Claude Code
+
+Claude Code cuma menulis `[Image #1]` atau `[Pasted text #1 +20 lines]` di kotak input waktu kamu menempel, tanpa
+memperlihatkan isinya. Di layout pixel-hq, header panel staf Claude menampilkan isi tempelan itu di sebelah kiri chip
+status:
+
+- **gambar** jadi thumbnail. Arahkan mouse buat lihat lebih besar, dengan ukuran, besar file, dan **perkiraan token**:
+  Claude membaca gambar per petak 28×28 piksel, dan gambar yang lebih besar dari 2576 px di sisi terpanjang atau
+  4.784 token (model Claude 4.7 ke atas; model lama 1568 px / 1.568 token) diperkecil dulu. Kalau diperkecil, kartunya
+  menulis ukuran yang dilihat Claude, karena tulisan kecil bisa gak kebaca lagi. Gambar yang melewati batas API
+  (8000 px per sisi, 10 MB setelah base64) diberi titik merah. Klik buat buka ukuran penuh.
+- **teks** jadi chip `≡ N` dengan jumlah barisnya. Arahkan mouse buat lihat 24 baris pertamanya, klik buat menyalinnya lagi.
+- tempelan hilang sendiri begitu prompt dikirim atau tandanya kamu hapus. `#N` atau `≡N` tanpa isi artinya pratinjaunya
+  gak ada; arahkan mouse ke situ buat lihat sebabnya.
+
+Cara kerjanya: yang ditempel gak pernah lewat Herdr (Ctrl+V diteruskan ke Claude Code, yang membaca clipboard
+sendiri). Jadi header panel membaca layar terminal yang lagi pegang keyboard tiap 0,7 detik (`hc read`), dan begitu ada
+tanda baru, isi clipboard saat itu diambil. Gambar disalin ke `~/.config/herdr-app/pixel-hq-tempel/` (dihapus waktu
+thumbnail hilang; sisa Herdr yang ditutup sebelum prompt dikirim dibuang setelah 12 jam). Teks cuma disimpan di memori,
+dan baru ditampilkan kalau jumlah barisnya cocok dengan `+N lines`. Gak ada yang dikirim ke mana pun.
+
+- Linux: butuh `xclip` (dipakai dulu kalau ada X/XWayland) atau `wl-paste`. Claude Code juga butuh salah satunya buat
+  menempel gambar, jadi biasanya sudah ada. macOS: `osascript`. Windows: PowerShell.
+- Batasannya, karena isinya diambil dari clipboard dan bukan dari Claude Code:
+  - gambar yang **di-drag** ke terminal, atau prompt lama yang dipanggil lagi dengan ↑, bisa menampilkan isi clipboard
+    yang lain dengan yang benar-benar terlampir,
+  - kalau clipboard-mu berubah kurang dari sedetik setelah menempel, yang tampil isi clipboard yang baru,
+  - tanda yang sudah ada sebelum Herdr memantau terminal itu (mis. setelah Herdr dibuka ulang) tampil tanpa isi,
+  - perkiraan token mengikuti aturan API; kalau Claude Code memperkecil gambarnya sendiri sebelum dikirim, angkanya bisa lebih kecil.
+
+### Hotkey: gambar jadi jalur file
+
+`Ctrl+Shift+I` di terminal mana pun di layout pixel-hq menyimpan gambar di clipboard ke
+`~/.config/herdr-app/pixel-hq-gambar/gambar-<waktu>.png`, lalu menempel jalurnya (tanpa Enter). Berguna buat agent
+atau program yang gak bisa membaca gambar dari clipboard (Codex, OpenCode, Hermes, shell). Caranya: clipboard dipinjam
+sebentar buat jalurnya, lalu gambarnya dikembalikan, jadi kamu masih bisa menempel gambar yang sama lagi.
+
+- Terminal di mesin lain: gambarnya dikirim ke sana dulu (`hc put`), yang ditempel jalur di mesin itu.
+- Kalau clipboard berisi file yang disalin dari file manager, jalur file aslinya yang ditempel.
+- Gambar di folder itu dibuang setelah seminggu. Tombolnya dilewati installer kalau sudah kamu pakai buat hal lain.
+
 ## Update
 
 Updater bawaan Pixel HQ sekarang mengecek **repo ini** (`mods/company-agents/version.json` di branch `main`),
@@ -306,7 +367,7 @@ kalau ada perubahan hook, statusline, hotkey, atau perintah `pixel-hq-task`, jal
 
 ```sh
 sh uninstall.sh                  # copot mod, layout, tema, hook, statusLine, hotkey, dan pixel-hq-task (data disimpan)
-sh uninstall.sh --purge          # sekalian hapus data kanban dan riwayat usage
+sh uninstall.sh --purge          # sekalian hapus data kanban (termasuk gambarnya) dan riwayat usage
 sh uninstall.sh --restore        # kembalikan kondisi dari backup terbaru yang dibuat install.sh
 sh uninstall.sh --restore FILE   # dari backup tertentu (daftarnya: ls ~/backups/herdr/)
 ```
@@ -318,7 +379,7 @@ Windows (klik dua kali `uninstall.cmd`, atau dari terminal dengan pilihannya):
 
 ```powershell
 .\uninstall.cmd                    # copot mod, layout, tema, hook, statusLine, hotkey, dan pixel-hq-task (data disimpan)
-.\uninstall.cmd -Purge             # sekalian hapus data kanban dan riwayat usage
+.\uninstall.cmd -Purge             # sekalian hapus data kanban (termasuk gambarnya) dan riwayat usage
 .\uninstall.cmd -Restore           # kembalikan kondisi dari backup terbaru yang dibuat install.cmd
 .\uninstall.cmd -Restore FILE.zip  # dari backup tertentu (daftarnya: dir %USERPROFILE%\backups\herdr)
 ```
@@ -354,8 +415,9 @@ Tiap push dan pull request menjalankan [GitHub Actions](.github/workflows/tes.ym
 
 - **Linux**:
   - pemeriksaan repo (`tests/check_repo.py`): daftar file updater cocok dengan isi repo, skrip Windows ASCII,
-    JSON valid, `state.js` kedua mod sama,
-  - tes JavaScript mod di gjs (`tests/run-js.sh`): mesin kanban, baca state dari WSL, dialog kanban, updater,
+    JSON valid, `state.js` dan `clipimg.js` tiap mod sama,
+  - tes JavaScript mod di gjs (`tests/run-js.sh`): mesin kanban (termasuk gambar lampiran), baca state dari WSL,
+    dialog kanban, updater, pratinjau tempelan (termasuk perkiraan token dari contoh dokumentasi API),
   - pasang dan copot di home tiruan (`tests/linux-install.sh`): install, statusLine, hook Stop, `pixel-hq-task`,
     doctor, `--restore`, `--purge`.
 - **Windows** (Windows PowerShell 5.1 di runner Windows GitHub, `tests/windows.ps1`):
@@ -387,6 +449,10 @@ docs/                     gambar README
   (termasuk lewat Git Bash, cmd, dan PowerShell), tapi belum di sesi Claude Code sungguhan.
 - **Versi Windows untuk HASIL kerja, riwayat usage, token/biaya per staf, hotkey, `pixel-hq-task.ps1`, dan `uninstall.ps1` belum dicoba di Windows.**
   Kodenya mengikuti versi Linux, tapi belum pernah dijalankan di PowerShell. Kalau ada yang error, kabari lewat issue.
+- Pratinjau gambar tempel dan tampilan gambar di kanban diuji di Herdr Linux (GNOME Wayland, xclip lewat XWayland);
+  pembaca kotak input diuji dengan layar Claude Code sungguhan. Pratinjau teks tempel dan hotkey `Ctrl+Shift+I` baru
+  diuji per bagian (pembacaan layar, clipboard, dan pengembalian gambar ke clipboard), belum ujung ke ujung.
+  Penyalin dan pengembali clipboard versi macOS (`osascript`) dan Windows (PowerShell) belum pernah dijalankan.
 - Di Windows, sebagian fitur bawaan Pixel HQ yang memakai `sh`/`python3` (worktree crew, plugin Hermes,
   vitals Codex/Antigravity) tetap butuh alat itu; installer ini tidak mengubahnya.
 
