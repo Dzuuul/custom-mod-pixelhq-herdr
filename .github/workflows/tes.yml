@@ -12,7 +12,7 @@ jobs:
     name: Linux (repo, JS, install.sh)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Pasang gjs
         run: sudo apt-get update -q && sudo apt-get install -y -q gjs
       - name: Periksa repo (daftar updater, ASCII, JSON, sintaks)
@@ -25,7 +25,7 @@ jobs:
     name: Windows (PowerShell 5.1)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Tes install.ps1, statusLine, hook, pixel-hq-task, doctor, uninstall
         shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\windows.ps1
