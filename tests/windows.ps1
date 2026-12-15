@@ -141,6 +141,24 @@ try {
   Check 'hook Stop versi lama tetap menyimpan balasan' ($r.code -eq 0 -and (Test-Path (Join-Path $StateDir 'last\t2.json'))) $r
   Remove-Item Env:HC_TERMINAL_ID
 
+  Write-Host '== catatan sesi'
+  $ses = Join-Path $StateDir 'claude-sessions.json'
+  $act = Join-Path $Cfg 'mods\company-agents\claude-activity.ps1'
+  [System.IO.File]::WriteAllText((Join-Path $StateDir 'staff.json'), '{"t1":"Luna"}', $utf8)
+  $status = '{"session_id":"aaa-1","model":{"display_name":"Opus 5.5"},"cost":{"total_cost_usd":0.5},"context_window":{"total_input_tokens":900,"total_output_tokens":100}}'
+  $r = Invoke-Ps (Join-Path $F '.claude\pixel-hq-statusline.ps1') @() $utf8.GetBytes($status)
+  $r = Invoke-Ps $act @('turn-end') $utf8.GetBytes('{"hook_event_name":"UserPromptSubmit","session_id":"aaa-1","cwd":"C:\\proyek\\api","prompt":"Perbaiki tes ' + $check + '"}')
+  $env:HC_TERMINAL_ID = 't1'
+  $r = Invoke-Ps $act @('stop') $utf8.GetBytes('{"hook_event_name":"Stop","session_id":"aaa-1","last_assistant_message":"Beres."}')
+  Remove-Item Env:HC_TERMINAL_ID
+  $r = Invoke-Ps $act @('turn-end') $utf8.GetBytes('{"hook_event_name":"UserPromptSubmit","session_id":"bbb-2","prompt":"di luar Herdr"}')
+  $r = Invoke-Ps $act @('reset') $utf8.GetBytes('{"hook_event_name":"SessionEnd","session_id":"aaa-1"}')
+  $raw = if (Test-Path $ses) { [System.IO.File]::ReadAllText($ses, $utf8) } else { '' }
+  $list = @(if ($raw) { (ConvertFrom-Json -InputObject $raw).sessions | ForEach-Object { $_ } })
+  $one = @($list | Where-Object { $_.id -eq 'aaa-1' })
+  Check 'sesi tercatat: dalam dan luar Herdr' ($list.Count -eq 2 -and $one.Count -eq 1) "$($r.out)`n$($r.err)`n$raw"
+  Check 'isi catatan: prompt, balasan, staf, folder, model, biaya, token, selesai' ($one.Count -eq 1 -and $one[0].prompt -eq "Perbaiki tes $check" -and $one[0].reply -eq 'Beres.' -and $one[0].staff -eq 'Luna' -and $one[0].cwd -eq 'C:\proyek\api' -and $one[0].turns -eq 1 -and $one[0].model -eq 'Opus 5.5' -and $one[0].cost -eq 0.5 -and $one[0].tokens -eq 1000 -and $one[0].ended -gt 0) $raw
+
   Write-Host '== pixel-hq-task'
   $inbox = Join-Path $Cfg 'pixel-hq-kanban-inbox.json'
   $r = Invoke-Tool $shim @('-Kerjakan', '-Model', 'sonnet', '-Batas', '30', '-Hentikan', 'Tes dari CI')
@@ -166,6 +184,18 @@ try {
   Check 'pixel-hq-task dari PATH, yang udah diambil dibuang' ($r.code -eq 0 -and $list.Count -eq 2 -and $list[0].title -eq 'Kedua' -and $list[1].title -eq 'Ketiga') "$($r.out)`n$($r.err)`n$raw"
   $r = Invoke-Tool $shim @('-Model', 'gpt', 'x')
   Check 'model salah ditolak (exit 2)' ($r.code -eq 2) $r
+  # pilihan 2.8: cek, batas biaya, worktree, jadwal
+  $r = Invoke-Tool $shim @('-Cek', 'npm test', '-Biaya', '1.5', '-Hentikan', '-Worktree', '-Jam', '7:30', '-Ulang', 'kerja', 'Keempat')
+  $raw = [System.IO.File]::ReadAllText($inbox, $utf8)
+  $list = @(ConvertFrom-Json -InputObject $raw | ForEach-Object { $_ })
+  $last = $list[$list.Count - 1]
+  Check 'pixel-hq-task -Cek -Biaya -Hentikan -Worktree -Jam -Ulang' ($r.code -eq 0 -and $last.title -eq 'Keempat' -and $last.check -eq 'npm test' -and $last.costMax -eq 1.5 -and $last.limitStop -eq $true -and $last.worktree -eq $true -and $last.atTime -eq '07:30' -and $last.repeat -eq 'kerja' -and $last.column -eq 'todo') "$($r.out)`n$($r.err)`n$raw"
+  $r = Invoke-Tool $shim @('-Kerjakan', '-Jam', '09:00', 'x')
+  Check '-Kerjakan bareng -Jam ditolak (exit 2)' ($r.code -eq 2) $r
+  $r = Invoke-Tool $shim @('-Hentikan', 'x')
+  Check '-Hentikan tanpa -Batas/-Biaya ditolak (exit 2)' ($r.code -eq 2) $r
+  $r = Invoke-Tool $shim @('-Jam', '25:00', 'x')
+  Check '-Jam salah ditolak (exit 2)' ($r.code -eq 2) $r
 
   Write-Host '== doctor'
   $r = Invoke-Ps (Join-Path $Cfg 'mods\company-agents\pixel-hq-doctor.ps1')
@@ -189,13 +219,15 @@ try {
   Write-Host '== uninstall.cmd -Purge'
   $r = Invoke-Ps (Join-Path $Root 'install.ps1')
   Check 'pasang lagi keluar 0' ($r.code -eq 0) $r
+  [System.IO.File]::WriteAllText((Join-Path $Cfg 'pixel-hq-kanban-history.json'), '{"v":1,"runs":[]}', $utf8)
+  [System.IO.File]::WriteAllText((Join-Path $Cfg 'pixel-hq-kanban-templates.json'), '{"templates":[]}', $utf8)
   $r = Invoke-Tool (Join-Path $Root 'uninstall.cmd') @('-Purge') $utf8.GetBytes("`r`n")
   Check 'uninstall.cmd -Purge keluar 0' ($r.code -eq 0) $r
   Check 'mod, layout, tema dihapus' ((@(Get-ChildItem (Join-Path $Cfg 'mods') -Directory -Filter 'company-*' -ErrorAction SilentlyContinue).Count -eq 0) -and -not (Test-Path (Join-Path $Cfg 'layouts\pixel-hq.json')) -and -not (Test-Path (Join-Path $Cfg 'themes\pixel-hq.json')))
   $s = Read-Json $Settings
   Check 'statusLine dan hook Pixel HQ dicabut, hook punyamu tetap' (-not (Has-Prop $s 'statusLine') -and ((Hook-Commands $s 'Stop') -join '|') -eq 'echo punyaku') ([System.IO.File]::ReadAllText($Settings))
   Check 'hotkey dicabut' (-not (Has-Prop (Read-Json (Join-Path $Cfg 'keys.json')) 'layout:pixel-hq'))
-  Check 'data dihapus' (-not (Test-Path $inbox) -and -not (Test-Path (Join-Path $Cfg 'pixel-hq-kanban.json')) -and -not (Test-Path $StateDir))
+  Check 'data dihapus (termasuk rekap dan template)' (-not (Test-Path $inbox) -and -not (Test-Path (Join-Path $Cfg 'pixel-hq-kanban.json')) -and -not (Test-Path $StateDir) -and -not (Test-Path (Join-Path $Cfg 'pixel-hq-kanban-history.json')) -and -not (Test-Path (Join-Path $Cfg 'pixel-hq-kanban-templates.json')))
   Check 'pixel-hq-task dicopot' (-not (Test-Path $shim))
   Check 'backup sebelum copot dibuat' (@(Get-ChildItem (Join-Path $F 'backups\herdr') -Filter 'sebelum-uninstall-pixelhq-*.zip').Count -ge 1)
   Check 'WSLENV dan PIXELHQ_HC asli gak disentuh' ((Get-WslVars) -ceq $WslVars0) (Get-WslVars)

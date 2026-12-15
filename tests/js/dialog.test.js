@@ -5,8 +5,9 @@ import GLib from "gi://GLib";
 const [okRead, bytes] = GLib.file_get_contents(ARGV[0]);
 const src = new TextDecoder().decode(bytes);
 const grab = (start, end) => { const a = src.indexOf(start); const b = src.indexOf(end, a); if (a < 0 || b < 0) throw new Error(`gak ketemu: ${start}`); return src.slice(a, b + end.length); };
-const code = [grab("const waitsFor =", "\n};"), grab("async function mutate(fn) {", "\n}")].join("\n");
-const mod = new Function("readTextFile", "writeTextFile", "file", `${code}\nreturn { waitsFor, mutate };`)(readTextFile, writeTextFile, () => "/cfg/k.json");
+const code = [grab("const waitsFor =", "\n};"), grab("async function mutate(fn) {", "\n}"), grab("function parseClock(s) {", "\n}"), grab("function nextRun(atTime, repeat, fromMs) {", "\n}")].join("\n");
+const mod = new Function("readTextFile", "writeTextFile", "file", `${code}\nreturn { waitsFor, mutate, parseClock, nextRun };`)(readTextFile, writeTextFile, () => "/cfg/k.json");
+const engine = await import("./kanban.js");
 
 let failed = 0, passed = 0;
 const ok = (c, m) => { if (c) passed++; else { failed++; print(`GAGAL: ${m}`); } };
@@ -38,6 +39,13 @@ const img = new Function(`${grab("const imagesOf =", "\n")}${grab("const unused 
 const tasks = [{ id: "a", images: [{ file: "pixel-hq-kanban-img/a.png" }] }, { id: "b", images: [{ file: "pixel-hq-kanban-img/b.png" }, { file: 5 }] }, { id: "c" }];
 ok(JSON.stringify(img.imagesOf(tasks[1])) === JSON.stringify([{ file: "pixel-hq-kanban-img/b.png" }]) && img.imagesOf(tasks[2]).length === 0, "imagesOf: entri rusak dilewati");
 ok(JSON.stringify(img.unused(["pixel-hq-kanban-img/a.png", "pixel-hq-kanban-img/x.png"], tasks)) === JSON.stringify(["pixel-hq-kanban-img/x.png"]), "gambar yang masih dipakai task lain gak dihapus");
+
+// jam mulai: dialog dan mesin menghitung sama persis
+for (const x of ["9:05", "22.30", "24:00", "", "7:3", "23:59"]) ok(mod.parseClock(x) === engine.parseClock(x), `parseClock("${x}") sama`);
+const base = new Date(2026, 10, 27, 10, 0).getTime();
+for (const [at, rep] of [["09:00", "kerja"], ["11:00", undefined], ["09:00", "harian"], ["00:00", "kerja"], ["23:59", ""]]) {
+  for (const from of [base, base + 2 * 86400000, base + 13 * 3600000]) ok(mod.nextRun(at, rep, from) === engine.nextRun(at, rep, from), `nextRun(${at}, ${rep}) sama`);
+}
 
 print(`${passed} lolos, ${failed} gagal`);
 if (failed) imports.system.exit(1);

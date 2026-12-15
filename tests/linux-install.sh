@@ -42,12 +42,45 @@ printf '%s' '{"hook_event_name":"Stop","last_assistant_message":"Udah beres ✓.
   | run env HC_TERMINAL_ID=t1 python3 -I "$CFG/mods/company-agents/claude-activity.py" stop
 check "hook Stop menyimpan balasan terakhir" 'js "$F/.local/state/pixel-hq/last/t1.json" "d[\"text\"] == \"Udah beres ✓. Mau lanjut?\""'
 
+echo "== catatan sesi"
+SES="$F/.local/state/pixel-hq/claude-sessions.json"
+ACT="$CFG/mods/company-agents/claude-activity.py"
+hook() { printf '%s' "$2" | run python3 -I "$ACT" "$1"; }
+printf '{"t1":"Luna"}' > "$F/.local/state/pixel-hq/staff.json"
+printf '%s' '{"session_id":"aaa-1","model":{"display_name":"Opus 5.5"},"cost":{"total_cost_usd":0.5},"context_window":{"total_input_tokens":900,"total_output_tokens":100}}' | run sh "$F/.claude/pixel-hq-statusline.sh" > /dev/null
+hook reset '{"hook_event_name":"SessionStart","session_id":"aaa-1"}'
+check "sesi tanpa prompt belum dicatat" '[ ! -e "$SES" ]'
+hook turn-end '{"hook_event_name":"UserPromptSubmit","session_id":"aaa-1","cwd":"/proyek/api","prompt":"/model opus"}'
+hook turn-end '{"hook_event_name":"UserPromptSubmit","session_id":"aaa-1","cwd":"/proyek/api","prompt":"Perbaiki tes ✓"}'
+printf '%s' '{"hook_event_name":"Stop","session_id":"aaa-1","last_assistant_message":"Beres."}' | run env HC_TERMINAL_ID=t1 python3 -I "$ACT" stop
+hook reset '{"hook_event_name":"SessionEnd","session_id":"aaa-1"}'
+check "sesi tercatat: prompt, balasan, staf, folder, model, biaya, token" 'js "$SES" "(lambda s: len(d[\"sessions\"]) == 1 and s[\"prompt\"] == \"Perbaiki tes ✓\" and s[\"reply\"] == \"Beres.\" and s[\"staff\"] == \"Luna\" and s[\"cwd\"] == \"/proyek/api\" and s[\"turns\"] == 2 and s[\"model\"] == \"Opus 5.5\" and s[\"cost\"] == 0.5 and s[\"tokens\"] == 1000 and s[\"ended\"] > 0)(d[\"sessions\"][0])"'
+check "catatan sesi cuma bisa dibaca pemiliknya" '[ "$(stat -c %a "$SES")" = 600 ]'
+hook turn-end '{"hook_event_name":"UserPromptSubmit","session_id":"bbb-2","prompt":"di luar Herdr"}'
+hook reset '{"hook_event_name":"SessionEnd","session_id":"ccc-3"}'
+hook turn-end '{"hook_event_name":"UserPromptSubmit","session_id":"../jahat","prompt":"x"}'
+check "sesi di luar Herdr tercatat; sesi kosong dan id aneh dilewati" 'js "$SES" "[s[\"id\"] for s in d[\"sessions\"]] == [\"bbb-2\", \"aaa-1\"]"'
+hook turn-end '{"hook_event_name":"UserPromptSubmit","session_id":"aaa-1","prompt":"lanjut"}'
+check "resume: entri yang sama, kebuka lagi, prompt pertama tetap" 'js "$SES" "len(d[\"sessions\"]) == 2 and d[\"sessions\"][0][\"id\"] == \"aaa-1\" and \"ended\" not in d[\"sessions\"][0] and d[\"sessions\"][0][\"prompt\"] == \"Perbaiki tes ✓\""'
+printf '{"at":1,"sessions":[{"id":"tua","updated":1}]}' > "$SES"
+hook turn-end '{"hook_event_name":"UserPromptSubmit","session_id":"ddd-4","prompt":"baru"}'
+check "catatan lebih dari 90 hari dibuang" 'js "$SES" "[s[\"id\"] for s in d[\"sessions\"]] == [\"ddd-4\"]"'
+printf 'rusak{' > "$SES"
+hook turn-end '{"hook_event_name":"UserPromptSubmit","session_id":"eee-5","prompt":"baru"}'
+check "file rusak disimpan sebagai .rusak, gak ditimpa" '[ "$(cat "$SES.rusak")" = "rusak{" ] && js "$SES" "len(d[\"sessions\"]) == 1"'
+
 echo "== pixel-hq-task"
 run "$F/.local/bin/pixel-hq-task" -k -m sonnet --batas 30 --hentikan "Tes dari CI" > /dev/null
 printf 'isi detail' | run "$F/.local/bin/pixel-hq-task" -d - "Kedua" > /dev/null
 check "dua task masuk inbox" 'js "$CFG/pixel-hq-kanban-inbox.json" "len(d) == 2 and d[0][\"column\"] == \"doing\" and d[0][\"model\"] == \"sonnet\" and d[0][\"limitStop\"] is True and d[1][\"detail\"] == \"isi detail\""'
 run "$F/.local/bin/pixel-hq-task" -m gpt "x" > /dev/null 2>&1; rc=$?
 check "model salah ditolak" '[ $rc -eq 2 ]'
+run "$F/.local/bin/pixel-hq-task" --cek "npm test" --biaya 1.5 --hentikan -w --jam 7:30 --ulang kerja "Ketiga" > /dev/null
+check "pilihan 2.8: cek, biaya, worktree, jadwal" 'js "$CFG/pixel-hq-kanban-inbox.json" "d[-1][\"title\"] == \"Ketiga\" and d[-1][\"check\"] == \"npm test\" and d[-1][\"costMax\"] == 1.5 and d[-1][\"limitStop\"] is True and d[-1][\"worktree\"] is True and d[-1][\"atTime\"] == \"07:30\" and d[-1][\"repeat\"] == \"kerja\" and d[-1][\"column\"] == \"todo\""'
+run "$F/.local/bin/pixel-hq-task" -k --jam 09:00 "x" > /dev/null 2>&1; rc=$?
+check "--kerjakan bareng --jam ditolak" '[ $rc -eq 2 ]'
+run "$F/.local/bin/pixel-hq-task" --hentikan "x" > /dev/null 2>&1; rc=$?
+check "--hentikan tanpa batas ditolak" '[ $rc -eq 2 ]'
 
 echo "== doctor"
 run python3 -I "$CFG/mods/company-agents/pixel-hq-doctor.py" > "$F/doctor.log" 2>&1; rc=$?
@@ -67,12 +100,13 @@ check "pixel-hq-task dicopot" '[ ! -e "$F/.local/bin/pixel-hq-task" ]'
 
 echo "== uninstall.sh --purge"
 run sh "$ROOT/install.sh" > /dev/null 2>&1
+printf '{"v":1,"runs":[]}' > "$CFG/pixel-hq-kanban-history.json"; printf '{"templates":[]}' > "$CFG/pixel-hq-kanban-templates.json"
 run sh "$ROOT/uninstall.sh" --purge > "$F/uninstall.log" 2>&1; rc=$?
 check "uninstall keluar 0" '[ $rc -eq 0 ] || { cat "$F/uninstall.log"; false; }'
 check "mod, layout, tema dihapus" '! ls -d "$CFG"/mods/company-* >/dev/null 2>&1 && [ ! -e "$CFG/layouts/pixel-hq.json" ] && [ ! -e "$CFG/themes/pixel-hq.json" ]'
 check "statusLine dan hook Pixel HQ dicabut, hook punyamu tetap" 'js "$F/.claude/settings.json" "\"statusLine\" not in d and [h[\"command\"] for g in d[\"hooks\"][\"Stop\"] for h in g[\"hooks\"]] == [\"echo punyaku\"]"'
 check "hotkey dicabut" 'js "$CFG/keys.json" "\"layout:pixel-hq\" not in d"'
-check "data dihapus" '[ ! -e "$CFG/pixel-hq-kanban-inbox.json" ] && [ ! -e "$F/.local/state/pixel-hq" ]'
+check "data dihapus (termasuk rekap dan template)" '[ ! -e "$CFG/pixel-hq-kanban-inbox.json" ] && [ ! -e "$F/.local/state/pixel-hq" ] && [ ! -e "$CFG/pixel-hq-kanban-history.json" ] && [ ! -e "$CFG/pixel-hq-kanban-templates.json" ]'
 check "pixel-hq-task dicopot" '[ ! -e "$F/.local/bin/pixel-hq-task" ]'
 
 echo

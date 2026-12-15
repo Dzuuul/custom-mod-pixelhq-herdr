@@ -5,7 +5,7 @@
 - skrip Windows (.ps1, .cmd) ASCII saja (PowerShell 5.1 membacanya sebagai ANSI) dan gak ada BOM di file lain
 - semua file JSON di layouts/, themes/, mods/ valid; version.json punya versi x.y.z
 - state.js di company-status, company-usage, dan company-agents sama persis (mod gak bisa saling impor)
-- clipimg.js di company-pane dan company-kanban sama persis (alasannya sama)
+- budget.js di company-status dan company-usage, clipimg.js di company-pane dan company-kanban juga (alasannya sama)
 - skrip .sh lolos `sh -n`, skrip .py lolos kompilasi
 - .gitattributes masih mengatur akhir baris (.sh LF, .ps1/.cmd CRLF)
 """
@@ -77,12 +77,14 @@ def main() -> int:
     if not re.fullmatch(r"\d+\.\d+\.\d+", str(v.get("version", ""))):
         fail(f"version.json: versi '{v.get('version')}' bukan x.y.z")
 
-    a = open(os.path.join(ROOT, "mods/company-status/state.js"), "rb").read()
-    for other in ("mods/company-usage/state.js", "mods/company-agents/state.js"):
-        if a != open(os.path.join(ROOT, other), "rb").read():
-            fail(f"mods/company-status/state.js dan {other} beda (harus sama persis)")
-    if open(os.path.join(ROOT, "mods/company-pane/clipimg.js"), "rb").read() != open(os.path.join(ROOT, "mods/company-kanban/clipimg.js"), "rb").read():
-        fail("mods/company-pane/clipimg.js dan mods/company-kanban/clipimg.js beda (harus sama persis)")
+    # file yang dipakai beberapa mod (mod gak bisa saling impor)
+    for name, first, *others in (("state.js", "company-status", "company-usage", "company-agents"),
+                                 ("budget.js", "company-status", "company-usage"),
+                                 ("clipimg.js", "company-pane", "company-kanban")):
+        a = open(os.path.join(ROOT, "mods", first, name), "rb").read()
+        for other in others:
+            if a != open(os.path.join(ROOT, "mods", other, name), "rb").read():
+                fail(f"mods/{first}/{name} dan mods/{other}/{name} beda (harus sama persis)")
 
     attrs = open(os.path.join(ROOT, ".gitattributes"), encoding="utf-8").read()
     for rule in ("*.sh text eol=lf", "*.cmd text eol=crlf", "*.ps1 text eol=crlf"):
