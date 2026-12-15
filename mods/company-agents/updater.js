@@ -20,6 +20,7 @@ const PIXEL_HQ_FILES = [
   "mods/company-agents/team.js",
   "mods/company-agents/tools.js",
   "mods/company-agents/panels.js",
+  "mods/company-agents/desks.js",
   "mods/company-agents/claude-activity.py",
   "mods/company-agents/claude-statusline.ps1",
   "mods/company-agents/claude-statusline.sh",

@@ -277,7 +277,10 @@ Di bawahnya ada model dan effort (mis. `Sonnet 5.5 · medium`), juga dari status
   nunggu jawaban, selama Herdr terbuka, dan mulai lagi dari nol tiap hari (bukan jam kerja kamu).
 
 - **Meja per proyek:** staf dari proyek yang sama duduk berurutan; kalau sebaris, dapat karpet dan papan nama.
-  Meja yang pernah kamu geser tetap di tempatnya (bisa menimpa meja lain; **klik kanan lantai** buat menyusun ulang).
+  Meja bisa digeser dan tetap di tempatnya selama yang lain masih kebagian lantai. Kalau dijatuhkan di meja lain, keduanya
+  tukar tempat, jadi meja gak pernah bertumpuk. **Klik kanan lantai** buat menyusun ulang.
+- **Panel sempit:** kalau stafnya banyak, judul sesi lalu model disembunyikan dulu sebelum mejanya dikecilkan sekali
+  (semuanya tetap ada di tooltip). Yang tetap gak kebagian meja dihitung di chip **+N lagi**.
 - **Intip balasan:** arahkan kursor ke meja buat lihat balasan terakhir agent (butuh hook aktivitas, Claude Code).
 - **TIM ▸** (pojok kanan bawah lantai): daftar proyek yang pernah dikerjakan. **LANJUTKAN** membuka tab baru dengan
   `claude --continue` (sesi terakhir **di folder itu**; dua sesi di satu folder cuma yang terbaru yang kelanjut),

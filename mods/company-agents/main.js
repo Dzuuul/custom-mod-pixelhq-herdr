@@ -15,6 +15,7 @@ import { readState } from "./state.js";
 import { teamKey, wslDistro, rememberTeam, openSpec, addTopic, pushHistory, standupText, spent } from "./team.js";
 import { contextAlerts } from "./tools.js";
 import { Panels, PANEL_SIZE, mergeProjects } from "./panels.js";
+import { planDesks, placeDesks, stepOut, rugGroups, RUG_LABEL } from "./desks.js";
 
 // The figure editor, as a dialog; `space` opens it on that space's pick.
 const openFigures = (space) => openOverlay({ mod: "company-agents", kind: "dialog", frame: "none", width: 860, height: 640, props: { figures: true, ...(space ? { space } : {}) } });
@@ -405,8 +406,10 @@ export default class Agents extends View {
     cx.timer.after(1500, assign);
     cx.timer.every(3000, assign);
     this.folded = new Set();
-    // Where the person dragged each pet: fractions of the panel, kept across restarts.
-    try { this.petpos = JSON.parse(localStorage.getItem("petpos") ?? "{}"); } catch { this.petpos = {}; }
+    // Where the person dragged each pet: fractions of the panel, kept across restarts. Kuncinya id panel, bukan alamat terminal:
+    // alamat (t6) dipakai ulang buat terminal baru, jadi staf baru ikut duduk di tempat staf lama dan mejanya bertumpuk.
+    localStorage.removeItem("petpos"); // format lama (per alamat)
+    try { this.petpos = JSON.parse(localStorage.getItem("deskpos") ?? "{}") ?? {}; } catch { this.petpos = {}; }
     this.drag = null;
     // Find staff: typing dims everyone who does not match; Enter jumps to the first match.
     this.query = "";
@@ -508,6 +511,18 @@ export default class Agents extends View {
     if (!this.pendingPins.length) localStorage.removeItem("pins");
     this.migratingPins = new Set();
     cx.timer.every(30000, (cx) => cx.notify());
+  }
+
+  // Alamat terminal dipakai ulang: catatan yang lebih tua dari terminalnya punya staf lama. Tanpa ini staf baru langsung
+  // "idle 10d", kehitung jam kerja staf lama, atau dianggap udah pulang. Cuma komputer ini (jam mesin lain bisa beda).
+  forgetReused(list, all) {
+    const born = new Map(all.map((k) => [k.address, k.created_ms ?? 0]));
+    for (const { address } of list) {
+      if (address.includes("/") || !(this.changed[address]?.at < born.get(address))) continue;
+      delete this.changed[address];
+      delete this.seen[address];
+      if (this.settled.delete(address)) { try { localStorage.setItem("settled", JSON.stringify([...this.settled])); } catch { /* storage full: next change retries */ } }
+    }
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
@@ -1797,6 +1812,8 @@ export default class Agents extends View {
     let list = agents();
     const everyone = list;
     const blockedAll = list.filter((a) => a.status === "blocked");
+    const all = terminals();
+    this.forgetReused(list, all);
     let settleDirty = false;
     for (const a of list) if ((a.status === "working" || a.status === "blocked") && this.settled.delete(a.address)) settleDirty = true;
     const live = new Set(list.map((a) => a.address));
@@ -1807,7 +1824,6 @@ export default class Agents extends View {
     for (const a of list) if (this.settled.has(a.address)) settledBySpace.set(a.space, (settledBySpace.get(a.space) ?? 0) + 1);
     list = list.filter((a) => !this.settled.has(a.address));
     this.listed = new Map(list.map((a) => [a.address, a.status]));
-    const all = terminals();
     this.migratePins(all);
     const shown = focused()?.agent;
     const now = Date.now();
@@ -2039,8 +2055,6 @@ export default class Agents extends View {
     const sz = this.size ?? { width: 268, height: 640 };
     // Every agent gets a desk. The more agents, the smaller the desks (never below 0.42x), so all of them stay visible.
     const horizon = yHorizon(sz.height);
-    const fieldTop = horizon + 20;
-    const nAgents = list.length;
     const paneBy = new Map(panes().map((p) => [p.pane, p]));
     const withBranch = list.some((a) => paneBy.get(a.pane)?.branch);
     const withVitals = list.some((a) => contextOf.get(a.address));
@@ -2054,18 +2068,15 @@ export default class Agents extends View {
     const withTopic = [...topicOf.values()].some(Boolean);
     const withJob = [...jobOf.values()].some(Boolean);
     const withModel = list.some((a) => { const c = contextOf.get(a.address); return Boolean(c && modelOf(c)); });
-    const plan = (sc, extraVitals) => {
-      const P = Math.round(46 * sc), pw = duckWidth(P), cw = Math.max(pw + Math.round(24 * sc), 76), ch = P + Math.round(28 * sc) + 26 + (withBranch || withModel ? 15 : 0) + (withJob ? 15 : 0) + (withTopic ? 14 : 0) + extraVitals;
-      return { sc, P, pw, cw, ch, cols: Math.max(1, Math.floor((sz.width - 8) / cw)), rows: Math.max(1, Math.floor((sz.height - fieldTop - 4) / ch)) };
-    };
-    const scales = [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.42];
-    const base = scales.map((s) => plan(s, 0));
-    const vitalsOn = withVitals && (base.find((p) => p.cols * p.rows >= nAgents) ?? base[base.length - 1]).cw >= 90;
-    const P0 = scales.map((s) => plan(s, vitalsOn ? 11 : 0));
-    const pick = P0.find((p) => p.cols * p.rows >= nAgents) ?? P0[P0.length - 1];
-    const S = pick.sc, PET = pick.P, petW = pick.pw, cellW = pick.cw, cellH = pick.ch;
+    // Lantai yang boleh dipakai meja: di bawah dinding (dan papan nama karpet, kalau ada yang satu proyek) sampai di atas
+    // tombol GIT/SERVER/PROMPT/TIM. Chip "pulang" dan "+N lagi" punya barisnya sendiri.
+    const folders = [...folderOf.values()].filter(Boolean), floor = horizon + 3 + (new Set(folders).size < folders.length ? RUG_LABEL - 2 : 0);
+    const planAt = (top) => planDesks({ width: sz.width, top, bottom: sz.height - 38, count: list.length, widthOf: duckWidth,
+      show: { job: withJob, topic: withTopic, model: withBranch || withModel, vitals: withVitals } });
+    let pick = planAt(floor);
+    if (settledCount > 0 || pick.hidden > 0) pick = planAt(floor + 26);
+    const { sc: S, PET, petW, cellW, cellH, hidden } = pick;
     const kk = (v) => Math.round(v * S);
-    const fieldH = Math.max(0, sz.height - fieldTop - cellH);
     const endDrag = (cx) => {
       const d = this.drag;
       if (!d) return;
@@ -2075,7 +2086,12 @@ export default class Agents extends View {
         const isLongIdle = clicked?.status === "idle" && this.waitOf(clicked.address, clicked.status, now) >= IDLE_SNOOZE;
         if (isLongIdle) this.nudge(clicked, cx);
         else run("pane.focus", { pane: d.pane });
-      } else localStorage.setItem("petpos", JSON.stringify(this.petpos));
+      } else if (d.pane) {
+        // yang baru digeser ditaruh paling akhir (didahulukan); panel yang udah ditutup dibuang
+        const { [d.pane]: _old, ...others } = this.petpos, open = new Set(panes().map((p) => p.pane));
+        this.petpos = { ...Object.fromEntries(Object.entries(others).filter(([id]) => open.has(id))), [d.pane]: [d.x / sz.width, d.y / sz.height] };
+        try { localStorage.setItem("deskpos", JSON.stringify(this.petpos)); } catch { /* storage full: kept until restart */ }
+      }
       cx.notify();
     };
     const ROLES = (a) => `${(shared("pixel-hq.names") ?? {})[a.pane]?.role ?? agentOf(a.program?.key)?.role ?? ""} ${agentOf(a.program?.key)?.roleEn ?? ""}`.toLowerCase();
@@ -2085,31 +2101,23 @@ export default class Agents extends View {
     const hitOf = (a) => !q || q.split(/\s+/).every((w) => [detail.get(a.address), a.space_name, label(a), (shared("pixel-hq.names") ?? {})[a.pane]?.name, a.program?.name, jobOf.get(a.address), topicOf.get(a.address), ROLES(a), STATE[a.status]].join(" ").toLowerCase().includes(w));
     const hits = list.filter(hitOf);
     this.firstHit = q ? hits[0]?.pane ?? null : null;
-    const breakers = list.filter((x) => x.status === "idle" && !x.focused && this.waitOf(x.address, x.status, now) < IDLE_SNOOZE).map((x) => x.address);
-    this.breakerList = breakers;
     const stable = list.map((x) => x.address).sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
-    const seated = list.slice(0, pick.cols * pick.rows);
+    const seated = list.slice(0, pick.seats);
     const shownSet = new Set(seated.map((x) => x.address));
     // Staf yang proyeknya sama duduk berdekatan; yang belum ketahuan proyeknya di belakang.
     const projectOf = (addr) => folderOf.get(addr) ?? "\uffff";
     const order = stable.filter((x) => shownSet.has(x)).sort((x, y) => projectOf(x).localeCompare(projectOf(y)));
-    const colsUsed = Math.min(pick.cols, Math.max(2, Math.ceil(seated.length / pick.rows)));
-    const rowsUsed = Math.ceil(seated.length / colsUsed);
-    const hidden = list.length - seated.length;
+    const byPane = new Map(seated.map((a) => [a.pane, a.address]));
+    const desks = placeDesks(pick, { order, height: sz.height, saved: Object.entries(this.petpos).filter(([pane]) => byPane.has(pane)).map(([pane, at]) => [byPane.get(pane), at]) });
+    // Cuma yang di sekitarnya ada lantai kosong yang boleh jalan-jalan.
+    const breakers = new Map(seated.filter((x) => x.status === "idle" && !x.focused && this.waitOf(x.address, x.status, now) < IDLE_SNOOZE)
+      .flatMap((x) => { const to = stepOut(pick, desks, x.address); return to ? [[x.address, to]] : []; }));
+    this.breakerList = [...breakers.keys()];
     const posOf = new Map();
-    // Kolom ganjil diturunkan sedikit, tapi cuma kalau jarak antar baris masih setinggi meja (kalau gak, mejanya bertumpuk).
-    const stagger = rowsUsed < 3 && fieldH / (rowsUsed - 1 + 0.12) >= cellH ? 0.12 : 0;
     const monoF = "JetBrains Mono";
     const pets = seated.map((a, i) => {
-      // A pet keeps its desk: slots follow a stable order, not the status sort.
-      const slot = order.indexOf(a.address);
-      const sx = ((slot % colsUsed) + 0.5) / colsUsed;
-      const sy = rowsUsed > 1 ? (Math.floor(slot / colsUsed) + ((slot % colsUsed) % 2) * stagger) / (rowsUsed - 1 + stagger) : 0;
-      const lap = 0;
-      const own = this.petpos[a.address];
-      // Room for the cubicle panels (9 units each side) and the server rack (11 units right), so an edge desk shows them.
-      const left = own ? own[0] * sz.width : Math.max(kk(10), Math.min(sz.width - petW - kk(12), sz.width * Math.min(0.92, sx + lap) - petW / 2));
-      const top = own ? own[1] * sz.height : fieldTop + fieldH * Math.min(1, sy + lap);
+      // A pet keeps its desk: seats follow a stable order, not the status sort. The one being dragged follows the pointer.
+      const { left, top } = this.drag?.moved && this.drag.addr === a.address ? { left: this.drag.x, top: this.drag.y } : desks.places.get(a.address);
       posOf.set(a.address, { x: left + petW / 2, y: top + PET * 0.5 });
       const ctx = contextOf.get(a.address);
       const ctxPct = ctx?.pct ?? null;
@@ -2123,7 +2131,7 @@ export default class Agents extends View {
       const branch = paneBy.get(a.pane)?.branch ?? null;
       const job = jobOf.get(a.address);
       const topic = topicOf.get(a.address);
-      const infoW = Math.max(petW + 22, cellW - 4, Math.floor(sz.width / colsUsed) - 6);
+      const infoW = desks.labelW;
       const cl = this.clash.get(a.address) ?? null;
       const clText = cl ? (cl.kind === "file" ? `clash: ${String(cl.files[0] ?? "").split("/").pop()}${cl.files.length > 1 ? ` +${cl.files.length - 1}` : ""}` : "folder sama") : "";
       const clTip = cl ? (cl.kind === "file" ? `Another desk also changed ${cl.files.join(", ")}` : "Meja lain lagi kerja di folder yang sama") : "";
@@ -2137,11 +2145,8 @@ export default class Agents extends View {
       const isNudged = this.nudged.has(a.address);
       // The pet sits on a chair behind a wooden desk (the MacBook is part of the pet).
       const ctr = DUCK_CENTER * petW;
-      const away = this.out?.addr === a.address && breakers.includes(a.address);
-      // On a break the pet steps out beside its desk for a moment and comes right back, over and over.
-      const dir = left + petW / 2 < sz.width / 2 ? 1 : -1;
-      const dx = dir * (petW + kk(30));
-      const dy = Math.round(PET * 0.42);
+      // On a break the pet steps out onto a free spot of floor for a moment and comes right back, over and over.
+      const away = this.out?.addr === a.address ? breakers.get(a.address) : null;
       const seat = div().relative().w(petW).h(PET + kk(28))
         // Office chair seen from behind: a tall rounded back with a headrest, a lighter cushion with a centre seam,
         // two rounded armrests, then a pole and a star base with wheels under the desk.
@@ -2167,17 +2172,17 @@ export default class Agents extends View {
         .child(div().absolute().left(-kk(9)).top(PET * 0.34).w(kk(2)).h(PET * 0.62).bg("#aab1d2"))
         .child(div().absolute().left(petW + kk(4)).top(PET * 0.34).w(kk(5)).h(PET * 0.62).bg("#8b92b4"))
         .child(div().absolute().left(petW + kk(7)).top(PET * 0.34).w(kk(2)).h(PET * 0.62).bg("#6f7698"))
-        .when(Boolean(cl), (el) => el.child(div().absolute().left(petW - kk(8)).top(-kk(26)).w(kk(12)).h(kk(18))
+        .when(Boolean(cl), (el) => el.child(div().absolute().left(petW - kk(8)).top(-kk(19)).w(kk(12)).h(kk(18))
           .children([[6, 0, 6, 4], [3, 4, 6, 4], [0, 8, 10, 4], [4, 12, 5, 4], [2, 16, 4, 2]].map(([x, y, w, h]) => div().absolute().left(kk(x)).top(kk(y)).w(kk(w)).h(kk(h)).bg(cl.kind === "file" ? "#ff5370" : "#f9b84a")))
           .loop("opacity", { from: 0.25, to: 1, period: 520, easing: "ease-in-out" })))
         .child(div().id(`walker-${a.address}`).absolute()
-          .left(away ? dx : 0).top(away ? dy : 0)
+          .left(away ? away.dx : 0).top(away ? away.dy : 0)
           // Glide out and back, but not while it is being dragged, so it follows the pointer exactly.
           .when(this.drag?.addr !== a.address, (el) => el.transition("left", 800).transition("top", 800))
           .child(figureFor(a.space_name, isNudged ? "done" : a.status, PET, unseen, speciesOf(progOf(a)), pace)))
         // Shipped: pixel confetti rains over the desk until someone looks at it.
         .when(a.status === "done", (el) => el.children([["#f9e2af", 0.10, 900], ["#f38ba8", 0.22, 1300], ["#a6e3a1", 0.34, 1000], ["#89b4fa", 0.46, 1500], ["#cba6f7", 0.58, 1100], ["#fab387", 0.70, 1400], ["#94e2d5", 0.82, 950]]
-          .map(([c, fx0, p], j) => div().absolute().left(petW * fx0).top(-20).w(4).h(4).bg(c).loop("top", { from: -22 - (j % 3) * 6, to: PET * 0.55, period: p, easing: "linear" }))))
+          .map(([c, fx0, p], j) => div().absolute().left(petW * fx0).top(-kk(14)).w(4).h(4).bg(c).loop("top", { from: -kk(14) - (j % 3) * kk(4), to: PET * 0.55, period: p, easing: "linear" }))))
         // A steel-grey desk with a front panel, and a mouse on top.
         .child(div().absolute().left(-kk(6)).top(PET * 0.84).w(petW + kk(12)).h(kk(9)).bg("#646a8c"))
         .child(div().absolute().left(-kk(6)).top(PET * 0.84).w(petW + kk(12)).h(kk(3)).bg("#7a81a6"))
@@ -2198,13 +2203,13 @@ export default class Agents extends View {
         // the rack with a parcel, hopping as it goes; amber once its job has run over a minute. All motion is native loops.
         .when(act.jobs > 0, (el) => {
           // Sized like an intern (13 units tall), on the floor below the desk, clear of the interns at its front.
-          const u = Math.max(1.4, (PET * 0.4) / 13), ru = (v) => Math.round(v * u);
-          const rh = ru(13), floor = PET * 0.84 + kk(22) - rh + kk(13), shown = Math.min(act.jobs, 3), extra = act.jobs - shown;
-          const x0 = ctr - ru(4), x1 = petW + kk(4);
+          const u = Math.max(0.95, (PET * 0.4) / 13), ru = (v) => Math.round(v * u);
+          const rh = ru(13), floor = PET * 0.84 + kk(22) - rh + kk(18), shown = Math.min(act.jobs, 3), extra = act.jobs - shown;
+          const x0 = ctr - ru(4), x1 = petW + kk(13) - ru(9); // gak lewat sekat meja sebelah
           const bot = (i) => {
             const c = i < act.long ? "#f9b84a" : "#a6e3a1", leg = 150 + i * 30;
             // Paced by an offset from x0, not absolute positions: Herdr doesn't scale loop values by the zoom.
-            return div().absolute().left(x0).top(floor + (i % 2) * ru(2)).w(x1 - x0 + ru(9)).h(rh)
+            return div().absolute().left(x0).top(floor + (i % 2) * ru(1)).w(x1 - x0 + ru(9)).h(rh)
               .child(div().absolute().top(0).left(0).w(ru(9)).h(rh).loop("left", { from: i % 2 ? x1 - x0 : 0, to: i % 2 ? 0 : x1 - x0, period: 1700 + i * 600, easing: "ease-in-out" })
               .child(div().absolute().left(0).top(0).w(ru(9)).h(rh).loop("top", { from: 0, to: -ru(2), period: 320 + i * 40, easing: "ease-out" })
                 .child(div().absolute().left(ru(1)).top(0).w(ru(7)).h(ru(6)).rounded(2).bg(c))
@@ -2216,7 +2221,8 @@ export default class Agents extends View {
                 .child(div().absolute().left(ru(5)).top(ru(10)).w(ru(2)).bg("#2b2f45").loop("height", { from: ru(3), to: ru(1), period: leg, easing: "linear" }))));
           };
           return el.children(Array.from({ length: shown }, (_, i) => bot(i)))
-            .when(extra > 0, (e2) => e2.child(div().absolute().left(x1 + ru(4)).top(floor + ru(3)).px(2).rounded(3)
+            // di atas rak, bukan di lantai: di situ udah ada "+N" punya sub-agent
+            .when(extra > 0, (e2) => e2.child(div().absolute().left(petW - kk(6)).top(PET * 0.3 - Math.max(14, kk(15))).px(2).rounded(3)
               .bg("#0f111acc").text_size(Math.max(8, kk(9))).text_color("#cdd6f4").child(`+${extra}`)));
         })
         // Interns in front of the desk, one tiny pet per running sub-agent (three at most, then "+N").
@@ -2275,43 +2281,38 @@ export default class Agents extends View {
         })
         .tooltip(`${a.program?.name ?? ""} · ${isUrge ? `idle for ${duration(waited)} · click to focus` : isSnooze ? `snoozing (${duration(waited)}) · click to focus` : a.status} · ${text}${job ? ` · ${job}` : ""}${topic ? ` · ${topic}` : ""}${branch ? ` · ${branch}` : ""}${clTip ? ` · ${clTip}` : ""}${ctx ? ` · ${vitalsTip(ctx)}` : ""}${act.interns.length ? ` · ${act.interns.length} sub-agent${act.interns.length > 1 ? "s" : ""}` : ""}${act.jobs ? ` · ${act.jobs} shell job${act.jobs > 1 ? "s" : ""}${act.long ? ` (${act.long} over a minute)` : ""}` : ""} · drag to move`)
         .child(seat)
-        .child(div().mt(6).max_w(Math.max(petW + 22, cellW - 4)).px(5).h(15).flex().items_center()
+        .child(div().mt(6).max_w(cellW - 4).px(5).h(15).flex().items_center()
           .bg(this.hint?.addr === a.address ? "#cba6f7" : cl ? (cl.kind === "file" ? "#ff5370" : "#f9b84a") : a.focused || (q && hitOf(a)) ? "#f9e2af" : hot ? "#f38ba8" : isUrge ? "#fab387" : isSnooze ? "#45475a" : "#0f111acc")
           .text_size(10.5).text_color(this.hint?.addr === a.address ? "#1e1233" : cl ? "#2a0f16" : a.focused || (q && hitOf(a)) ? "#2a1a14" : isUrge ? "#1e1e2e" : isSnooze ? "#cdd6f4" : "#ffffff").truncate()
           .child(this.hint?.addr === a.address ? this.hint.text : cl ? clText : `${text}${when && cellW >= 90 ? (isUrge ? ` · idle ${duration(waited)} ⏰` : isSnooze ? ` · zzz ${duration(waited)}` : ` · ${duration(waited)}`) : ""}`))
-        .when(Boolean(job), (el) => el.child(div().mt(2).w(infoW).flex_none().flex().justify_center().text_size(9.5).text_color(projectColor(folderOf.get(a.address)))
+        .when(Boolean(job) && pick.lines.job, (el) => el.child(div().mt(2).w(infoW).flex_none().flex().justify_center().text_size(9.5).text_color(projectColor(folderOf.get(a.address)))
           .child(div().min_w(0).truncate().child(job))))
-        .when(Boolean(topic), (el) => el.child(div().mt(1).w(infoW).flex_none().flex().justify_center().text_size(9).text_color("#a6adc8")
+        .when(Boolean(topic) && pick.lines.topic, (el) => el.child(div().mt(1).w(infoW).flex_none().flex().justify_center().text_size(9).text_color("#a6adc8")
           .child(div().min_w(0).truncate().child(topic))))
-        .when(Boolean(branch) || Boolean(modelTxt), (el) => el.child(h_flex().mt(2).gap(3).items_center().justify_center().w(infoW).flex_none().text_size(9.5)
+        .when(pick.lines.model && Boolean(branch || modelTxt), (el) => el.child(h_flex().mt(2).gap(3).items_center().justify_center().w(infoW).flex_none().text_size(9.5)
           .when(Boolean(branch), (el) => el
             .child(div().relative().w(8).h(10).flex_none().children([[0, 0, 2, 2], [0, 8, 2, 2], [5, 2, 2, 2], [0, 2, 1, 6], [1, 4, 5, 1]].map(([x, y, w, h]) => div().absolute().left(x).top(y).w(w).h(h).bg("#89b4fa"))))
             .child(div().min_w(0).truncate().font_family(monoF).text_color("#89b4fa").child(branch)))
           .when(Boolean(modelTxt), (el) => el.child(div().min_w(0).truncate().text_color(t.dim).child(branch ? `· ${modelTxt}` : modelTxt)))))
-        .when(ctx != null && cellW >= 90, (el) => el.child(div().mt(2).max_w(Math.max(petW + 22, cellW - 4)).child(vitalsBars(t, ctx, `farm-vitals-${a.address}`, Math.max(petW + 22, cellW - 4)))));
+        .when(ctx != null && pick.vitals, (el) => el.child(div().mt(2).max_w(cellW - 4).child(vitalsBars(t, ctx, `farm-vitals-${a.address}`, cellW - 4))));
     });
-    // Karpet dan papan nama buat dua meja atau lebih yang sebaris dan satu proyek.
-    const rugs = [];
-    for (let i = 0; i < order.length;) {
-      const folder = folderOf.get(order[i]), row = Math.floor(i / colsUsed);
-      let j = i + 1;
-      while (folder && j < order.length && Math.floor(j / colsUsed) === row && folderOf.get(order[j]) === folder) j++;
-      const group = order.slice(i, j);
-      i = j;
-      if (group.length < 2 || group.some((addr) => this.petpos[addr] || !posOf.has(addr))) continue; // meja yang digeser sendiri: tanpa karpet
-      const xs = group.map((addr) => posOf.get(addr).x), ys = group.map((addr) => posOf.get(addr).y - PET * 0.5);
-      const slotW = sz.width / colsUsed;
-      const x0 = Math.max(2, Math.min(...xs) - slotW / 2 + 2), x1 = Math.min(sz.width - 2, Math.max(...xs) + slotW / 2 - 2);
-      const y0 = Math.min(...ys) - kk(30), color = projectColor(folder);
-      rugs.push(div().absolute().left(x0).top(y0).w(x1 - x0).h(Math.max(...ys) - y0 + cellH - kk(14)).rounded(6).bg(`${color}14`).border_1().border_color(`${color}55`)
-        .child(div().absolute().left(6).top(1).text_size(9).font_bold().text_color(color).child(folder.toUpperCase())));
-    }
-    // A dotted line of sparks between two desks that are about to clash.
-    const links = [];
+    // Karpet dan papan nama buat dua meja atau lebih yang sebaris dan satu proyek. Papan namanya cuma di baris yang ada tempatnya.
+    const rugs = rugGroups(pick, desks, (addr) => folderOf.get(addr)).map(({ ids, folder }) => {
+      const at = ids.map((addr) => desks.places.get(addr)), slotW = sz.width / pick.colsUsed, color = projectColor(folder);
+      const named = at[0].seat < pick.colsUsed || desks.gap >= RUG_LABEL;
+      const x0 = Math.max(2, at[0].left + petW / 2 - slotW / 2 + 2), x1 = Math.min(sz.width - 2, at[at.length - 1].left + petW / 2 + slotW / 2 - 2);
+      const y0 = Math.min(...at.map((d) => d.top)) - pick.head - (named ? RUG_LABEL : 1), y1 = Math.max(...at.map((d) => d.top)) - pick.head + cellH - 2;
+      return div().absolute().left(x0).top(y0).w(x1 - x0).h(y1 - y0).rounded(6).bg(`${color}14`).border_1().border_color(`${color}55`)
+        .when(named, (el) => el.child(div().absolute().left(6).top(0).text_size(9).font_bold().text_color(color).child(folder.toUpperCase())));
+    });
+    // A dotted line of sparks between two desks that are about to clash. Kalau satu rombongan saling bentrok, garisnya berantai
+    // dari meja ke meja, bukan semua pasangan (enam meja = 15 garis bersilangan).
+    const links = [], nth = new Map(order.map((addr, i) => [addr, i]));
     for (const [addr, c] of this.clash) {
       for (const o of c.others) {
-        const A = posOf.get(addr), B = posOf.get(o);
-        if (addr >= o || !A || !B) continue;
+        const A = posOf.get(addr), B = posOf.get(o), from = nth.get(addr), to = nth.get(o);
+        if (!A || !B || from >= to) continue;
+        if (c.others.some((m) => nth.get(m) > from && nth.get(m) < to && this.clash.get(o)?.others.includes(m))) continue;
         const n = Math.max(3, Math.min(40, Math.floor(Math.hypot(B.x - A.x, B.y - A.y) / 10)));
         for (let k = 1; k < n; k++) links.push(div().absolute().left(A.x + ((B.x - A.x) * k) / n - 2).top(A.y + ((B.y - A.y) * k) / n - 2).w(4).h(4).bg(c.kind === "file" ? "#ff5370" : "#f9b84a")
           .loop("opacity", { from: 0.1, to: 1, period: 700 + (k % 4) * 140, easing: "ease-in-out" }));
@@ -2351,11 +2352,12 @@ export default class Agents extends View {
         const z = Number(settings()?.zoom) > 0 ? Number(settings().zoom) : 1;
         const x = Math.max(0, Math.min(sz.width - petW, (e.local_position.x - d.dx) / z));
         const y = Math.max(0, Math.min(sz.height - PET - 34, (e.local_position.y - d.dy) / z));
-        this.petpos[d.addr] = [x / sz.width, y / sz.height];
+        d.x = x;
+        d.y = y;
         cx.notify();
       })
       .on_mouse_up("left", (_e, cx) => endDrag(cx))
-      .on_mouse_down("right", () => { this.petpos = {}; localStorage.removeItem("petpos"); })
+      .on_mouse_down("right", (_e, cx) => { this.petpos = {}; localStorage.removeItem("deskpos"); cx.notify(); })
       // Sizes arrive in window pixels, but everything drawn here is in the mod's own units, which Herdr scales by the zoom: divide
       // it out, or at zoom 1.2 the wall is drawn 20% too wide and its right corner (rack and monitor desk) falls off the edge.
       .on_size_change((s, cx) => {
@@ -2366,7 +2368,6 @@ export default class Agents extends View {
       .children(this.sceneSpots(sz, everyone, sceneOpts))
       .when(list.length === 0 && settledFloor === 0, (el) => el.child(div().absolute().left(12).top(sz.height * 0.5).w(sz.width - 24).px(8).py(6).bg("#0f111acc").border_1().border_color("#313244").text_size(12).text_color("#ffffff").child("Belum ada staf di lantai ini. Rekrut pakai tombol + di atas, atau jalanin agent di space ini.")))
       .when(list.length === 0 && settledFloor > 0, (el) => el.child(div().absolute().left(12).top(sz.height * 0.5).w(sz.width - 24).px(8).py(6).bg("#0f111acc").border_1().border_color("#313244").text_size(12).text_color("#a6e3a1").child("Semua yang kelar udah pulang. Klik chip ✓ di pojok buat manggil balik.")))
-      .when(hidden > 0, (el) => el.child(div().absolute().right(8).top(horizon + 6).px(8).py(3).bg("#11111bdd").border_1().border_color("#45475a").text_size(11).text_color("#cdd6f4").child(`+${hidden} lagi · sempitkan panel buat lihat semua`)))
       .children(rugs)
       .children(links)
       .children(this.drag?.moved ? [...pets.filter((_, i) => seated[i].address !== this.drag.addr), ...pets.filter((_, i) => seated[i].address === this.drag.addr)] : pets)
@@ -2375,10 +2376,13 @@ export default class Agents extends View {
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
         return el.child(box.cursor_pointer().on_click((_e, cx) => { this.notice = null; cx.notify(); }).child(this.notice));
       })
-      .when(settledCount > 0, (el) => el.child(div().id("settled-undo").absolute().right(8).top(this.notice ? horizon + 84 : horizon + 6).px(8).py(3).bg("#11111bdd").border_1().border_color("#45475a").text_size(11).text_color("#a6e3a1").cursor_pointer()
-        .tooltip("Panggil balik semua staf yang udah pulang")
-        .on_click((_e, cx) => { this.settled.clear(); try { localStorage.removeItem("settled"); } catch { /* storage disabled: next render retries */ } cx.notify(); })
-        .child(`✓ ${settledCount} pulang`)))
+      .when(settledCount > 0 || hidden > 0, (el) => el.child(h_flex().absolute().right(8).top(this.notice ? horizon + 84 : horizon + 2).gap(4)
+        .when(hidden > 0, (el) => el.child(div().id("desks-hidden").flex_none().px(8).py(3).bg("#11111bdd").border_1().border_color("#45475a").text_size(11).text_color("#cdd6f4")
+          .tooltip(`${hidden} staf gak kebagian meja · sempitkan panel buat lihat semuanya sebagai daftar`).child(`+${hidden} lagi`)))
+        .when(settledCount > 0, (el) => el.child(div().id("settled-undo").flex_none().px(8).py(3).bg("#11111bdd").border_1().border_color("#45475a").text_size(11).text_color("#a6e3a1").cursor_pointer()
+          .tooltip("Panggil balik semua staf yang udah pulang")
+          .on_click((_e, cx) => { this.settled.clear(); try { localStorage.removeItem("settled"); } catch { /* storage disabled: next render retries */ } cx.notify(); })
+          .child(`✓ ${settledCount} pulang`)))))
       .child(h_flex().absolute().right(8).bottom(8).gap(4)
         .children([
           ["tool-git", "GIT", "Cek Git: proyek yang belum commit atau push", () => this.openPanel("git")],
@@ -2395,7 +2399,7 @@ export default class Agents extends View {
         if (!a) return el;
         const who = (shared("pixel-hq.names") ?? {})[a.pane]?.name ?? a.space_name ?? label(a);
         // di atas (area dinding), biar gak menutupi meja yang lagi ditunjuk
-        return el.child(v_flex().absolute().left(8).right(8).top(8).max_h(Math.max(80, fieldTop - 12)).overflow_hidden().px(8).py(6).gap(3).bg("#11111bf2").border_1().border_color("#89b4fa")
+        return el.child(v_flex().absolute().left(8).right(8).top(8).max_h(Math.max(80, horizon + 8)).overflow_hidden().px(8).py(6).gap(3).bg("#11111bf2").border_1().border_color("#89b4fa")
           .child(div().truncate().text_size(10).font_bold().text_color("#89b4fa").child(`${who} · balasan terakhir ${duration(now - this.peek.at)} lalu`))
           .child(div().text_size(10.5).text_color("#cdd6f4").child(this.peek.text)));
       });
