@@ -10,8 +10,12 @@
 // Versi 2.8: CEK otomatis setelah agent berhenti (gagal = agent disuruh benerin), batas biaya, bawa hasil task
 // sebelumnya, jadwal (jam mulai, tiap hari, hari kerja), worktree per task dan ringkasan diff, HASIL dari layar buat
 // agent selain Claude, space di mesin lain (hc machine), notifikasi ke HP, dan riwayat buat rekap di dialog Usage.
-import { agents, terminals, spaces, panes, shared, setShared, hc, run, exec, window, appHome, readTextFile, writeTextFile, notify } from "herdr";
+// Versi 2.9: REVIEW otomatis oleh Claude kedua (kanban-review.js), GABUNG hasil worktree (kanban-git.js), dan pilihan
+// AGENT per task (Codex, OpenCode, dll.).
+import { agents, terminals, spaces, panes, shared, setShared, hc, run, exec, window, appHome, readTextFile, writeTextFile, notify, knownAgents } from "herdr";
 import { readState } from "./state.js";
+import { opts, makeWorktree, gitStart, gitDiff, mergeWorktree, dropWorktree } from "./kanban-git.js";
+import { reviewCommand, parseReview, reviewFixPrompt, REVIEW_FIXES } from "./kanban-review.js";
 
 const file = () => `${appHome()}/pixel-hq-kanban.json`;
 // Ditulis cuma oleh pixel-hq-task (mods/company-kanban/pixel-hq-task.*); mesin ini cuma membacanya.
@@ -56,6 +60,9 @@ const modelAlias = (display) => { const w = String(display ?? "").trim().toLower
 const labelsOf = (addr) => { try { return terminals().find((x) => x.address === addr)?.labels ?? {}; } catch { return {}; } };
 const isFree = (a) => a.status === "idle" || a.status === "done";
 const isClaude = (a) => /claude/i.test(`${a.app ?? ""} ${a.program?.name ?? ""}`);
+// Pilihan AGENT di task (t.app = kunci di programs.json Herdr, mis. "codex"). Kosong = agent apa aja, tab baru = Claude.
+const wantsClaude = (t) => !t.app || t.app === "claude";
+const fitsApp = (t, a) => !t.app || (t.app === "claude" ? isClaude(a) : a.program?.key === t.app || a.app === t.app);
 // Jawaban yang jelas-jelas error dari Claude Code, bukan hasil kerja.
 const AGENT_ERROR = /^(API Error|Claude AI usage limit reached|.*usage limit reached)/i;
 // Perintah buat ngembaliin model/effort staf ke setelan sebelum task.
@@ -65,8 +72,6 @@ export const newAgentArgv = (t) => ["claude", ...(t.model ? ["--model", t.model]
 const num = (v) => { const n = Number.parseFloat(v); return Number.isFinite(n) ? n : null; };
 // Biaya (USD) dan token sesi staf sekarang, dari label claude-statusline (agent.cost, agent.tokens). null = gak dilaporkan.
 const meterOf = (addr) => { const L = labelsOf(addr); return { cost: num(L["agent.cost"]), tok: num(L["agent.tokens"]) }; };
-// Pilihan exec tanpa kunci kosong (on: null = komputer ini, cwd: null = folder home).
-const opts = (o) => { const x = {}; for (const [k, v] of Object.entries(o)) if (v != null && v !== "") x[k] = v; return x; };
 
 // Usage Claude ditahan dari angka ini: task yang belum terkirim ke Claude ditunda sampai jendelanya reset.
 export const HOLD_AT = 95;
@@ -178,6 +183,11 @@ export function checkCommand(cmd, cwd, platform, machine) {
 }
 export const fixPrompt = (t, r) => `Cek otomatis \`${t.check}\` gagal (kode ${r.code}). Perbaiki sampai cek itu lolos. Output terakhirnya:\n\n\`\`\`\n${tailOf(`${r.stdout ?? ""}\n${r.stderr ?? ""}`)}\n\`\`\``;
 
+// GABUNG bentrok: agent membereskannya di worktree-nya sendiri, repo utama gak disentuh.
+const MERGE_FIXES = 2;
+export const mergePrompt = (t, r) => `Branch ini (${t.wtBranch}) mau digabung ke ${r.into}, tapi bentrok di:\n${r.conflict.slice(0, 50).join("\n")}\n\n`
+  + `Jalankan \`git merge ${r.into}\` di folder ini, bereskan semua konfliknya tanpa membuang perubahan dari salah satu sisi, lalu commit. Jangan ubah branch ${r.into}.`;
+
 // Jadwal: task di Antrean dengan `startAt` pindah sendiri ke "Sedang dikerjakan" waktu jamnya tiba.
 // Dengan `repeat`, task itu jadi jadwal: tiap jamnya tiba, salinannya dijalankan dan jadwalnya maju ke hari berikutnya.
 export const REPEATS = { harian: "tiap hari", kerja: "hari kerja" };
@@ -196,53 +206,12 @@ export function nextRun(atTime, repeat, fromMs) {
   d.setHours(h, m, 0, 0); // pergantian jam musim panas
   return d.getTime();
 }
-const COPY = ["title", "detail", "space", "spaceName", "model", "effort", "priority", "limitMin", "limitStop", "costMax", "check", "worktree", "target", "targetName", "images"];
+const COPY = ["review", "app", "appName", "title", "detail", "space", "spaceName", "model", "effort", "priority", "limitMin", "limitStop", "costMax", "check", "worktree", "target", "targetName", "images"];
 export function runCopy(t, at) {
   const c = { id: `k${at.toString(36)}${Math.random().toString(36).slice(2, 5)}`, column: "doing", created: at, order: at, startedAt: at, fromRepeat: t.id,
     note: `Dari jadwal ${REPEATS[t.repeat] ?? ""} ${t.atTime ?? ""}, nunggu dikirim…`.replace(/\s+/g, " ") };
   for (const k of COPY) if (t[k] !== undefined) c[k] = t[k];
   return c;
-}
-
-// Git: posisi repo waktu task dikirim (buat diff di kartu), dan worktree sendiri buat task yang memintanya.
-const git = (cwd, args, on, timeout = 15000) => exec("git", args, opts({ cwd, on, timeout })).then((r) => (r.code === 0 ? r.stdout : null), () => null);
-const countLines = (s) => String(s ?? "").split("\n").filter(Boolean).length;
-export const slugOf = (s) => String(s ?? "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
-  .replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 32).replace(/-+$/, "") || "task";
-// Worktree buat task: <repo>/../.worktrees/<repo>-kanban-<judul>-<id>, branch kanban/<judul>-<id> dari HEAD repo
-// (sama dengan worktree crew di company-agents/crew.js). Diulang = worktree yang sama dipakai lagi.
-export async function makeWorktree(repoCwd, t, on) {
-  const top = (await git(repoCwd, ["rev-parse", "--show-toplevel"], on))?.trim();
-  if (!top) throw new Error("folder space ini bukan repo git");
-  const branch = t.wtBranch ?? `kanban/${slugOf(t.title)}-${String(t.id).slice(-4)}`;
-  const cut = top.lastIndexOf("/");
-  const path = t.wtPath ?? `${top.slice(0, cut)}/.worktrees/${top.slice(cut + 1)}-${branch.replace(/\//g, "-")}`;
-  const listed = (await git(top, ["worktree", "list", "--porcelain"], on)) ?? "";
-  if (listed.split("\n").includes(`worktree ${path}`)) return { path, branch, reused: true };
-  const exists = (await git(top, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], on)) !== null;
-  const r = await exec("git", exists ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path], opts({ cwd: top, on, timeout: 60000 }))
-    .catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
-  if (r.code !== 0) throw new Error((r.stderr || "git worktree add gagal").trim().split("\n").pop());
-  return { path, branch, reused: false };
-}
-// Titik awal diff: `git stash create` memotret perubahan yang belum di-commit jadi commit tanpa menyentuh apa pun
-// (gak ada ref, working tree, atau index yang berubah), jadi diff nanti cuma berisi kerjaan task ini.
-export async function gitStart(cwd, on) {
-  if (!cwd) return null;
-  const top = (await git(cwd, ["rev-parse", "--show-toplevel"], on))?.trim();
-  if (!top) return null;
-  const head = (await git(top, ["rev-parse", "HEAD"], on))?.trim();
-  if (!head) return null; // repo tanpa commit
-  const snap = (await git(top, ["stash", "create"], on))?.trim();
-  return { top, base: snap || head, untracked: countLines(await git(top, ["ls-files", "--others", "--exclude-standard"], on)) };
-}
-export async function gitDiff(g, on) {
-  if (!g?.top || !g.base) return null;
-  const stat = await git(g.top, ["diff", "--shortstat", g.base], on);
-  if (stat == null) return null;
-  const n = (re) => Number((re.exec(stat) ?? [])[1] ?? 0);
-  const fresh = Math.max(0, countLines(await git(g.top, ["ls-files", "--others", "--exclude-standard"], on)) - (g.untracked ?? 0));
-  return { files: n(/(\d+) files? changed/), add: n(/(\d+) insertions?/), del: n(/(\d+) deletions?/), fresh };
 }
 
 // Notifikasi ke HP: shared("pixel-hq.push") = { url, mode: "away" (bawaan: cuma kalau jendela Herdr gak dilihat) | "always" }.
@@ -275,6 +244,7 @@ export function historyEntry(t, outcome, now) {
   if (model) e.model = model;
   if (typeof t.cost === "number") e.cost = t.cost;
   if (typeof t.tokens === "number") e.tokens = t.tokens;
+  if (t.reviewCost) e.cost = Math.round(((e.cost ?? 0) + t.reviewCost) * 10000) / 10000;
   if (t.check) { e.check = t.checkOk ? "lolos" : "gagal"; if (t.checkRounds) e.fixes = t.checkRounds; }
   if (t.source) e.source = t.source;
   if (t.diff) e.diff = t.diff;
@@ -335,6 +305,8 @@ export function importInbox(d, entries, sps, pns, now) {
     const check = str(e.check, 500);
     if (check) t.check = check;
     if (e.worktree === true) t.worktree = true;
+    if (e.review === true) t.review = true;
+    if (typeof e.app === "string" && /^[a-z0-9_-]{1,40}$/.test(e.app)) { t.app = e.app; t.appName = e.app; }
     const clock = parseClock(e.atTime);
     if (clock) { t.atTime = clock; if (REPEATS[e.repeat]) t.repeat = e.repeat; t.startAt = nextRun(clock, t.repeat, now); t.column = "todo"; }
     const missed = where.missed ? ` (space "${str(e.spaceName, 60)}" gak ada, masuk ke ${where.sp.name})` : "";
@@ -382,6 +354,7 @@ export class KanbanEngine {
     this.busy = false; this.counts = { todo: 0, doing: 0, failed: 0, asking: 0, held: 0, checking: 0 }; this.reads = new Map();
     this.checks = new Map(); // cek yang lagi jalan: `${id}:${sentAt}:${putaran}` -> { at, done, result }
     this.testedPush = 0;
+    this.merge = null; // GABUNG yang lagi jalan (satu-satu): { id, done, result }
   }
 
   // Isi file state (JSON), dibaca ulang paling cepat tiap `maxAge` ms. 0 = selalu baca.
@@ -427,10 +400,11 @@ export class KanbanEngine {
       });
   }
 
-  startCheck(key, t, cwd, machine) {
+  startCheck(key, t, cwd, machine) { return this.startJob(key, checkCommand(t.check, cwd, window()?.platform, machine), machine); }
+
+  startJob(key, c, machine) {
     const job = { at: Date.now(), done: false, result: null };
     this.checks.set(key, job);
-    const c = checkCommand(t.check, cwd, window()?.platform, machine);
     exec(c.cmd, c.args, opts({ cwd: c.cwd, on: machine, timeout: CHECK_TIMEOUT }))
       .then((r) => r, (e) => ({ code: null, stdout: "", stderr: String(e?.message ?? e) }))
       .then((r) => { job.done = true; job.result = r; });
@@ -513,24 +487,67 @@ export class KanbanEngine {
         t.askedMs = (t.askedMs ?? 0) + Math.max(0, now - (t.askingSince ?? now));
         delete t.asking; delete t.askingSince; delete t.choices;
       };
+      // agent yang kerjanya kilat (di antara dua putaran mesin) gak pernah kelihatan "working": balasannya yang lebih baru
+      // dari pesan terakhir mesin juga berarti dia udah selesai
+      const replied = async (t, a) => {
+        const j = isClaude(a) ? await this.state(lastOf(a.address), 5000, machineOf(t, a.address)) : null;
+        return Boolean(j?.at) && j.at * 1000 > (t.fixAt ?? t.sentAt);
+      };
       // agent di tab yang dibuka mesin buat task `t` (byTab). Tab lama bernama sama (oldPanes) bukan punyanya.
       const inOwnTab = (t, a) => a.space === t.space && a.tab_name === t.byTab && !t.oldPanes?.includes(a.pane);
       const stopTask = async (t, a, why) => {
         // staf yang lagi nunggu jawaban gak ditekan tombol stop-nya: bisa menghapus jawaban yang lagi kamu ketik
         if (a && t.sentAt && !t.asking) await hc(["interrupt", a.address]).catch(() => null);
         endAsking(t);
-        t.failed = why; t.stopped = true; t.failedAt = now; delete t.held; delete t.checking; delete t.checkWanted; changed = true;
+        t.failed = why; t.stopped = true; t.failedAt = now; delete t.held; delete t.checking; delete t.reviewing; delete t.checkWanted; changed = true;
         note(t, a ? `${why}, ${name(a)} disuruh berhenti` : why);
         if (a) giveBack(t);
       };
       const done = (t, a, why) => {
+        if (t.mergeNext) { delete t.mergeNext; t.mergeWanted = true; } // bentroknya udah diberesin: gabung lagi
         t.column = "done"; t.finishedAt = now; t.notifyDone = true; note(t, why); changed = true; giveBack(t);
+      };
+      // agent berhenti dan semua pemeriksaan beres
+      const passed = (t, a) => done(t, a, [`Kelar oleh ${name(a)}`, t.checkOk && "cek lolos", t.reviewOk && "review lolos", t.reviewErr && `review gak jalan (${t.reviewErr})`].filter(Boolean).join(", "));
+      // suruh agent benerin (cek gagal, temuan review, bentrok waktu digabung), lalu pantau lagi
+      const sendFix = async (t, a, prompt, text, failText) => {
+        const s = await hc(["send", a.address, prompt]).catch(() => null);
+        if (!s || s.code !== 0) { fail(t, failText); return; }
+        t.seen = false; t.fixAt = now; changed = true;
+        note(t, text);
+      };
+      // REVIEW: mulai, atau catat kenapa gak bisa. Gak bisa direview = task tetap kelar, tapi ditandai di kartunya.
+      const startReview = async (t, a) => {
+        delete t.reviewErr; changed = true;
+        const df = t.git ? await gitDiff(t.git, machineOf(t, a.address)) : null;
+        if (!t.git) t.reviewErr = "folder agent bukan repo git";
+        else if (!df) t.reviewErr = "git diff gagal";
+        else if (!df.files && !df.fresh) t.reviewErr = "gak ada file yang berubah";
+        else if (hold) t.reviewErr = `usage ${hold.label} ${hold.used}%`;
+        if (t.reviewErr) passed(t, a); else { t.reviewing = true; note(t, "Direview Claude kedua…"); }
+      };
+      // folder worktree task: staf yang kerja di situ gak dikasih task biasa (hasilnya bakal masuk branch task lain)
+      const slash = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+      const inside = (cwd, dir) => Boolean(cwd && dir) && (slash(cwd) === slash(dir) || slash(cwd).startsWith(`${slash(dir)}/`));
+      const wtDirs = d.tasks.map((t) => t.wtPath).filter(Boolean);
+      const inWorktree = (a) => wtDirs.some((p) => inside(cwdOf(a.address), p));
+      // perintah buat membuka agent baru sesuai pilihan AGENT. null = agent itu gak terpasang.
+      const argvOf = async (t) => {
+        if (wantsClaude(t)) return newAgentArgv(t);
+        const m = machineOf(t), k = (await knownAgents(m ? { on: m } : {})).find((x) => x.key === t.app);
+        if (k?.name && t.appName !== k.name) { t.appName = k.name; changed = true; }
+        return k?.installed && k.run?.length ? k.run : null;
+      };
+      const openAgent = (t, argv, prompt, folder) => {
+        run("tab.new", { space: t.space, name: t.title.slice(0, 40), argv, task: prompt, ...(folder ? { folder } : {}) });
+        t.sentAt = now; t.byTab = t.title.slice(0, 40); changed = true;
+        t.oldPanes = ag.filter((x) => x.space === t.space && x.tab_name === t.byTab).map((x) => x.pane);
       };
       // dikirim ke staf: catat siapa dan model apa (buat rekap), dan posisi git-nya (buat diff di kartu)
       const sentTo = async (t, a) => {
         const L = labelsOf(a.address);
         t.agentName = name(a);
-        const model = t.model ?? modelAlias(L["agent.model"] ?? L["claude.model"]) ?? (isClaude(a) ? null : (a.program?.name ?? a.app ?? null));
+        const model = isClaude(a) ? t.model ?? modelAlias(L["agent.model"] ?? L["claude.model"]) : (a.program?.name ?? a.app ?? null);
         if (model) t.ranModel = model;
         const g = await gitStart(cwdOf(a.address), machineOf(t, a.address));
         if (g) t.git = g;
@@ -573,6 +590,7 @@ export class KanbanEngine {
           const want = !wt && t.target ? ag.find((a) => a.address === t.target && a.space === t.space) : null;
           if (!wt && t.target && !want) { delete t.target; delete t.targetName; note(t, "Staf pilihan udah ilang, pindah ke otomatis"); changed = true; }
           // agent di tab baru milik task lain belum boleh diambil, walau pemiliknya belum nempel
+          const mine = (a) => a.space === t.space && fitsApp(t, a) && !inWorktree(a); // bisa dipilih otomatis
           const ok = (a) => a.space === t.space && !claimed.has(a.address) && isFree(a)
             && !d.tasks.some((o) => o !== t && o.column === "doing" && !o.failed && o.sentAt && o.byTab && !o.agent && inOwnTab(o, a));
           const staged = !wt && t.agent ? ag.find((a) => a.address === t.agent) : null;
@@ -581,10 +599,10 @@ export class KanbanEngine {
             for (const k of ["agent", "preIdx", "prevSaved", "prevModel", "prevEffort"]) delete t[k];
             changed = true;
           }
-          const free = wt ? null : staged ? (isFree(staged) ? staged : null) : want ? (ok(want) ? want : null) : t.target ? null : ag.find(ok);
-          const newTab = wt || (!free && !staged && !want && !ag.some((a) => a.space === t.space));
+          const free = wt ? null : staged ? (isFree(staged) ? staged : null) : want ? (ok(want) ? want : null) : t.target ? null : ag.find((a) => mine(a) && ok(a));
+          const newTab = wt || (!free && !staged && !want && !ag.some(mine));
           // usage Claude hampir habis: jangan kirim dulu (kecuali kamu klik KIRIM AJA di kartunya)
-          if (hold && !t.noHold && (free ? isClaude(free) : newTab)) {
+          if (hold && !t.noHold && (free ? isClaude(free) : newTab && wantsClaude(t))) {
             if (!t.held) {
               t.held = true; changed = true;
               try { notify({ title: "Task ditahan", body: `${t.title}: usage ${hold.label} ${hold.used}%, dikirim setelah reset ${fmtClock(hold.resets, now)}`, level: "warning", timeout: 15000 }); } catch {}
@@ -627,19 +645,21 @@ export class KanbanEngine {
           } else if (staged) note(t, `Nunggu ${name(staged)} kosong…`);
           else if (want) note(t, `Nunggu ${name(want)} kosong…`);
           else if (newTab) {
-            let folder = null;
+            let folder = null, argv;
+            try { argv = await argvOf(t); } catch { missed(t, "Gagal ngecek agent yang terpasang"); continue; }
+            if (!argv) { fail(t, `${t.appName ?? t.app} gak terpasang di sini`); continue; }
             if (wt) {
               try {
                 const w = await makeWorktree(spaceCwd(t), t, machineOf(t));
                 t.wtPath = w.path; t.wtBranch = w.branch; folder = w.path; changed = true;
+                if (!w.reused) { t.wtRepo = w.repo; if (w.base) t.wtBase = w.base; else delete t.wtBase; }
               } catch (e) { fail(t, `Worktree gagal: ${e?.message ?? e}`); continue; }
             }
             // space di mesin lain: agent barunya gak bisa membuka gambar di komputer ini, jadi jalurnya gak ditulis
             const paths = machineOf(t) ? [] : undefined;
-            run("tab.new", { space: t.space, name: t.title.slice(0, 40), argv: newAgentArgv(t), task: promptOf(t, byId, paths), ...(folder ? { folder } : {}) });
-            t.sentAt = now; t.byTab = t.title.slice(0, 40);
-            t.oldPanes = ag.filter((x) => x.space === t.space && x.tab_name === t.byTab).map((x) => x.pane);
-            note(t, wt ? `Buka agent Claude baru di worktree ${t.wtBranch}` : "Buka agent Claude baru"); changed = true;
+            openAgent(t, argv, promptOf(t, byId, paths), folder);
+            const who = wantsClaude(t) ? "Claude" : t.appName ?? t.app;
+            note(t, wt ? `Buka agent ${who} baru di worktree ${t.wtBranch}` : `Buka agent ${who} baru`);
             const g = await gitStart(folder ?? spaceCwd(t), machineOf(t));
             if (g) t.git = g;
           } else note(t, "Nunggu staf di space ini kosong…");
@@ -649,7 +669,7 @@ export class KanbanEngine {
         if (a && !t.agent) {
           // sesi baru: biaya mulai dari 0
           t.agent = a.address; t.costStart = 0; t.tokStart = 0; t.agentName = name(a); claimed.add(a.address); changed = true;
-          const model = t.model ?? modelAlias(labelsOf(a.address)["agent.model"]);
+          const model = isClaude(a) ? t.model ?? modelAlias(labelsOf(a.address)["agent.model"]) : (a.program?.name ?? a.app);
           if (model) t.ranModel = model;
         }
         if (!a) {
@@ -666,22 +686,45 @@ export class KanbanEngine {
             endAsking(t); changed = true;
           } else { note(t, `${name(a)} nanya balik, nunggu jawaban kamu`); continue; }
         }
-        if (t.checkWanted || t.checking) {
-          // agent kerja lagi (kamu nyuruh sesuatu): cek dibatalin, nanti dicek lagi waktu dia berhenti
+        if (t.checkWanted || t.checking || t.reviewing) {
+          // agent kerja lagi (kamu nyuruh sesuatu): cek dan review dibatalin, nanti diulang waktu dia berhenti
           if (a.status === "working") {
-            delete t.checkWanted; delete t.checking; delete t.resultWanted; delete t.idleAt; t.seen = true; changed = true;
+            delete t.checkWanted; delete t.checking; delete t.reviewing; delete t.resultWanted; delete t.idleAt; t.seen = true; changed = true;
             note(t, `${name(a)} lagi ngerjain…`);
             continue;
           }
           if (t.resultWanted) { note(t, `${name(a)} berhenti, baca hasilnya dulu sebelum dicek…`); continue; }
-          if (t.checkWanted) { delete t.checkWanted; t.checking = true; t.checkAt = now; changed = true; }
+          if (t.checkWanted) {
+            delete t.checkWanted; changed = true;
+            if (t.check) { t.checking = true; t.checkAt = now; } else await startReview(t, a);
+            if (!t.checking) continue;
+          }
+          if (t.reviewing) {
+            if (t.reviewSkip) { delete t.reviewSkip; delete t.reviewing; t.reviewErr = "kamu lewati"; changed = true; passed(t, a); continue; }
+            const m = machineOf(t, a.address), key = `${t.id}:${t.sentAt}:r${t.reviewRounds ?? 0}`;
+            let job = this.checks.get(key);
+            try { job ??= this.startJob(key, reviewCommand(t, window()?.platform, m), m); }
+            catch (e) { delete t.reviewing; t.reviewErr = String(e?.message ?? e); passed(t, a); continue; }
+            if (!job.done) { note(t, `Direview Claude kedua (${fmtDur(now - job.at)})`); continue; }
+            this.checks.delete(key);
+            const v = parseReview(job.result);
+            delete t.reviewing; changed = true;
+            if (v.cost) t.reviewCost = Math.round(((t.reviewCost ?? 0) + v.cost) * 10000) / 10000;
+            if (v.text) t.reviewLog = v.text; else delete t.reviewLog;
+            if (v.ok) { t.reviewOk = true; passed(t, a); continue; }
+            if (v.ok === null) { t.reviewErr = v.why; passed(t, a); continue; }
+            t.reviewRounds = (t.reviewRounds ?? 0) + 1;
+            if (t.reviewRounds > REVIEW_FIXES) { fail(t, `Review masih nemu masalah setelah ${REVIEW_FIXES}x dibenerin`); continue; }
+            await sendFix(t, a, reviewFixPrompt(t), `Review nemu masalah, ${name(a)} disuruh benerin (${t.reviewRounds}/${REVIEW_FIXES})`, "Gagal kirim temuan review ke agent");
+            continue;
+          }
           const key = `${t.id}:${t.sentAt}:${t.checkRounds ?? 0}`;
           const job = this.checks.get(key) ?? this.startCheck(key, t, t.wtPath ?? cwdOf(a.address) ?? t.git?.top ?? spaceCwd(t), machineOf(t, a.address));
           if (!job.done) { note(t, `Ngecek: ${t.check.slice(0, 60)} (${fmtDur(now - job.at)})`); continue; }
           this.checks.delete(key);
           const r = job.result, out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
           delete t.checking; changed = true;
-          if (r.code === 0) { t.checkOk = true; t.checkLog = tailOf(out, 12, 800); done(t, a, `Kelar oleh ${name(a)}, cek lolos`); continue; }
+          if (r.code === 0) { t.checkOk = true; t.checkLog = tailOf(out, 12, 800); if (t.review && !t.reviewOk) await startReview(t, a); else passed(t, a); continue; }
           t.checkLog = tailOf(out, 30, 2000);
           if (typeof r.code !== "number") {
             fail(t, `Cek gak bisa dijalankan (atau lewat 10 menit): ${String(r.stderr ?? "").trim().split("\n").pop().slice(0, 100)}`);
@@ -692,10 +735,8 @@ export class KanbanEngine {
             fail(t, `Cek masih gagal setelah ${CHECK_FIXES}x dibenerin (kode ${r.code})`);
             continue;
           }
-          const s = await hc(["send", a.address, fixPrompt(t, r)]).catch(() => null);
-          if (!s || s.code !== 0) { fail(t, "Gagal kirim hasil cek ke agent"); continue; }
-          t.seen = false; t.fixAt = now;
-          note(t, `Cek gagal (kode ${r.code}), ${name(a)} disuruh benerin (${t.checkRounds}/${CHECK_FIXES})`);
+          delete t.checkOk;
+          await sendFix(t, a, fixPrompt(t, r), `Cek gagal (kode ${r.code}), ${name(a)} disuruh benerin (${t.checkRounds}/${CHECK_FIXES})`, "Gagal kirim hasil cek ke agent");
           continue;
         }
         if (t.limitMin && !t.overdue && now - t.sentAt - (t.askedMs ?? 0) > t.limitMin * 60000) {
@@ -719,9 +760,9 @@ export class KanbanEngine {
         }
         if (a.status === "working") { if (!t.seen) { t.seen = true; changed = true; } note(t, `${name(a)} lagi ngerjain…`); }
         else if (a.status === "blocked") note(t, `${name(a)} nunggu jawaban kamu`);
-        else if (t.seen || now - (t.fixAt ?? t.sentAt) > 120000) {
-          if (t.check) {
-            // belum kelar: baca hasilnya dulu (bisa jadi pertanyaan), baru jalankan cek
+        else if (t.seen || now - (t.fixAt ?? t.sentAt) > 120000 || await replied(t, a)) {
+          if (t.check || (t.review && !t.reviewOk)) {
+            // belum kelar: baca hasilnya dulu (bisa jadi pertanyaan), baru jalankan cek dan review
             t.checkWanted = true; t.resultWanted = true; t.idleAt = now; changed = true;
             note(t, `${name(a)} berhenti, baca hasilnya dulu sebelum dicek…`);
           } else {
@@ -763,7 +804,7 @@ export class KanbanEngine {
           if (t.column === "done") {
             if (t.git) { const df = await gitDiff(t.git, machineOf(t)); if (df) t.diff = df; }
             const cost = typeof t.cost === "number" && t.cost > 0 ? ` · $${t.cost.toFixed(2)}` : "";
-            const extra = `${t.checkOk ? " · cek lolos" : ""}${t.diff?.files ? ` · ${t.diff.files} file diubah` : ""}`;
+            const extra = `${t.checkOk ? " · cek lolos" : ""}${t.reviewOk ? " · review lolos" : t.reviewErr ? " · review gak jalan" : ""}${t.diff?.files ? ` · ${t.diff.files} file diubah` : ""}`;
             tell({ title: "Task kelar", body: `${t.title} · ${fmtDur((t.finishedAt ?? now) - (t.sentAt ?? now))}${cost}${extra}`, level: "info" });
           }
         }
@@ -777,6 +818,61 @@ export class KanbanEngine {
           }
         }
       }
+
+      // GABUNG: hasil worktree masuk ke branch asalnya. Satu-satu, dan di belakang (commit bisa menjalankan hook yang lama).
+      // Bentrok = agent disuruh membereskan di worktree-nya, lalu digabung lagi sendiri begitu dia kelar.
+      const mergeNo = (t, text) => {
+        delete t.mergeWanted; delete t.merging; t.mergeErr = true; changed = true; note(t, `Belum digabung: ${text}`);
+        tell({ title: "Belum bisa digabung", body: `${t.title}: ${text}`, level: "warning", timeout: 15000 });
+      };
+      for (const t of d.tasks) {
+        if (t.column !== "done" || !t.wtPath || t.resultWanted) continue;
+        const m = machineOf(t), a = t.agent ? ag.find((x) => x.address === t.agent && inside(cwdOf(x.address), t.wtPath)) : null;
+        if (t.dropWanted != null) {
+          // udah kegabung, tab agent-nya baru ditutup: hapus worktree dan branch-nya (di Windows nunggu programnya bener-bener mati)
+          const left = await dropWorktree(t.wtRepo, t.wtPath, t.wtBranch, m);
+          changed = true;
+          if (left && t.dropWanted < 3) { t.dropWanted++; continue; }
+          delete t.dropWanted;
+          if (left) note(t, `Udah digabung ke ${t.merged}, tapi worktree/branch-nya belum kehapus: ${left}`);
+          else { note(t, `Digabung ke ${t.merged}, worktree-nya udah dihapus`); for (const k of ["wtPath", "wtBranch", "wtRepo", "wtBase"]) delete t[k]; }
+          continue;
+        }
+        if (!t.mergeWanted && !t.merging) continue;
+        if (a && !isFree(a)) { mergeNo(t, `${name(a)} masih kerja di worktree-nya`); continue; }
+        if (a && d.tasks.some((o) => o !== t && o.agent === a.address && o.column === "doing" && !o.failed)) { mergeNo(t, `${name(a)} lagi megang task lain`); continue; }
+        if (this.merge?.id !== t.id) {
+          if (this.merge) { note(t, "Nunggu gabungan lain kelar…"); continue; }
+          const job = this.merge = { id: t.id, done: false, result: null };
+          mergeWorktree({ ...t }, m).then((r) => r, (e) => ({ error: String(e?.message ?? e) })).then((r) => { job.done = true; job.result = r; });
+          delete t.mergeWanted; delete t.mergeErr; t.merging = true; changed = true; note(t, "Menggabungkan…");
+          continue;
+        }
+        if (!this.merge.done) continue;
+        const r = this.merge.result;
+        this.merge = null; delete t.merging; changed = true;
+        if (r.ok) {
+          t.merged = r.into; t.wtRepo = r.repo; t.dropWanted = 0;
+          if (r.before !== r.after) { t.git = { top: r.repo, base: r.before, tip: r.after }; const df = await gitDiff(t.git, m); if (df) t.diff = df; }
+          if (a) run("pane.close", { pane: a.pane }); // foldernya mau dihapus
+          note(t, r.before === r.after ? `Gak ada perubahan buat digabung ke ${r.into}` : `Digabung ke ${r.into}, menghapus worktree-nya…`);
+          tell({ title: "Task digabung", body: `${t.title} masuk ke ${r.into}`, level: "success" });
+          continue;
+        }
+        if (!r.conflict) { mergeNo(t, r.error); continue; }
+        const files = `${r.conflict.slice(0, 4).join(", ")}${r.conflict.length > 4 ? `, +${r.conflict.length - 4} lagi` : ""}`;
+        if ((t.mergeRounds ?? 0) >= MERGE_FIXES) { mergeNo(t, `masih bentrok dengan ${r.into} di ${files} setelah ${MERGE_FIXES}x dibenerin`); continue; }
+        const prompt = mergePrompt(t, r);
+        let argv = null;
+        if (!a) { try { argv = await argvOf(t); } catch {} if (!argv) { mergeNo(t, `bentrok dengan ${r.into} di ${files}, dan agent baru gak bisa dibuka`); continue; } }
+        t.mergeRounds = (t.mergeRounds ?? 0) + 1; t.mergeNext = true;
+        t.askedMs = (t.askedMs ?? 0) + Math.max(0, now - (t.finishedAt ?? now)); // waktu nganggur di Selesai gak dihitung kerja
+        t.column = "doing"; delete t.finishedAt; delete t.checkOk; delete t.restore;
+        const text = `Bentrok dengan ${r.into} di ${files}, agent disuruh membereskan (${t.mergeRounds}/${MERGE_FIXES})`;
+        if (a) await sendFix(t, a, prompt, text, "Gagal nyuruh agent membereskan bentrok");
+        else { for (const k of ["agent", "fixAt", "askedMs", "seen"]) delete t[k]; openAgent(t, argv, prompt, t.wtPath); note(t, text); }
+      }
+      if (this.merge?.done && !d.tasks.some((t) => t.id === this.merge.id && t.merging)) this.merge = null; // task-nya keburu dihapus/dipindah
 
       // riwayat buat rekap: task yang kelar (sekali per kali jalan) dan yang gagal/dihentikan
       const logs = [];
@@ -797,7 +893,7 @@ export class KanbanEngine {
       }
 
       // cek yang task-nya udah gak ngecek (dihentikan, dihapus, dipindah): lupakan hasilnya
-      for (const k of [...this.checks.keys()]) if (!d.tasks.some((t) => t.checking && k.startsWith(`${t.id}:${t.sentAt}:`))) this.checks.delete(k);
+      for (const k of [...this.checks.keys()]) if (!d.tasks.some((t) => (t.checking || t.reviewing) && k.startsWith(`${t.id}:${t.sentAt}:`))) this.checks.delete(k);
       const live = (x) => x.column === "doing" && !x.failed;
       this.counts = {
         todo: d.tasks.filter((x) => x.column === "todo").length,
@@ -805,7 +901,7 @@ export class KanbanEngine {
         failed: d.tasks.filter((x) => x.failed && !x.stopped).length,
         asking: d.tasks.filter((x) => x.asking && !x.failed).length,
         held: d.tasks.filter((x) => x.held && !x.failed).length,
-        checking: d.tasks.filter((x) => live(x) && (x.checking || x.checkWanted)).length,
+        checking: d.tasks.filter((x) => live(x) && (x.checking || x.checkWanted || x.reviewing)).length,
       };
       if (changed) await this.save(raw, d, before);
       return changed;

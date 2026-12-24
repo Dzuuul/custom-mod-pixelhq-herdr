@@ -4,10 +4,10 @@
 // Task juga bisa ditambah dari terminal: pixel-hq-task "judul" (pixel-hq-task.py / .ps1 di folder ini).
 // Gambar lampiran task disalin ke ~/.config/herdr-app/pixel-hq-kanban-img/; jalurnya ikut dikirim ke agent.
 // OPSI LAIN di form: CEK setelah kelar, batas biaya, bawa hasil task sebelumnya, worktree, jam mulai dan ulang,
-// serta template (disimpan di pixel-hq-kanban-templates.json). NOTIF HP di atas: alamat ntfy/Discord/Slack/Telegram.
+// REVIEW oleh Claude kedua, AGENT (Codex, dll.), serta template (disimpan di pixel-hq-kanban-templates.json). NOTIF HP di atas: alamat ntfy/Discord/Slack/Telegram.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, agents, shared, setShared, theme, appHome, readTextFile, writeTextFile, closeOverlay, props, pickFolder, pickFiles, notify, run, hc, window } from "herdr";
+import { spaces, agents, shared, setShared, theme, appHome, readTextFile, writeTextFile, closeOverlay, props, pickFolder, pickFiles, notify, run, hc, window, knownAgents } from "herdr";
 import * as fs from "fs/promises";
 import { grab, copyImage, fit, openImage, abs } from "./clipimg.js";
 
@@ -40,10 +40,11 @@ const COLS = [
 // Field yang diisi mesin selama task jalan; dibuang tiap task dipindah atau diulang.
 const RUNTIME = ["sentAt", "agent", "seen", "byTab", "oldPanes", "finishedAt", "preIdx", "prevSaved", "prevModel", "prevEffort", "tries", "failed", "failedAt", "overdue", "result", "resultWanted", "resultAt",
   "startedAt", "stopWanted", "stopped", "asking", "askingSince", "askedMs", "held", "noHold", "notifyDone", "cost", "tokens", "costStart", "tokStart",
-  "checkWanted", "checking", "checkAt", "checkRounds", "checkOk", "checkLog", "idleAt", "fixAt", "overCost", "resultFrom", "choices", "diff", "git", "logged", "agentName", "ranModel"];
+  "checkWanted", "checking", "checkAt", "checkRounds", "checkOk", "checkLog", "idleAt", "fixAt", "overCost", "resultFrom", "choices", "diff", "git", "logged", "agentName", "ranModel",
+  "reviewing", "reviewSkip", "reviewRounds", "reviewOk", "reviewErr", "reviewLog", "reviewCost", "mergeWanted", "merging", "mergeNext", "mergeRounds", "mergeErr", "merged", "dropWanted"];
 // Pilihan task yang boleh kosong; dibuang dulu tiap task disimpan dari form, lalu diisi lagi yang dipilih.
 const OPTIONAL = ["model", "effort", "priority", "limitMin", "limitStop", "after", "afterTitle", "target", "targetName",
-  "check", "costMax", "carry", "worktree", "atTime", "startAt", "repeat", "runNow", "images"];
+  "check", "review", "app", "appName", "costMax", "carry", "worktree", "atTime", "startAt", "repeat", "runNow", "images"];
 const IMG_DIR = "pixel-hq-kanban-img";
 const MAX_IMGS = 6;
 const imagesOf = (t) => (Array.isArray(t?.images) ? t.images.filter((x) => typeof x?.file === "string" && x.file) : []);
@@ -91,6 +92,7 @@ const fmtTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Mat
 const fmtUsd = (n) => `$${Number(n).toFixed(n < 1 ? 2 : Number.isInteger(n) ? 0 : 2)}`;
 // Biaya dan token task (dari label statusline staf, dihitung mesin kanban). "" kalau belum ada angkanya.
 const costText = (t) => [typeof t.cost === "number" && t.cost > 0 && `$${t.cost.toFixed(2)}`, typeof t.tokens === "number" && t.tokens > 0 && `${fmtTok(t.tokens)} token`].filter(Boolean).join(" · ");
+const reviewText = (t) => (t.reviewOk ? "lolos" : t.reviewErr ? "gak jalan" : t.reviewRounds ? `ada temuan ${t.reviewRounds}x` : "");
 const diffText = (df) => (df ? `± ${df.files} file +${df.add} −${df.del}${df.fresh ? ` · ${df.fresh} file baru` : ""}` : "");
 const stamp = () => { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`; };
 const sortedIn = (tasks, col) => {
@@ -120,6 +122,7 @@ function toMarkdown(tasks) {
       const tags = [t.spaceName, t.priority && t.priority !== "normal" && `prioritas ${t.priority}`, t.model, t.effort, t.targetName, t.failed && (t.stopped ? "DIHENTIKAN" : `GAGAL: ${t.failed}`),
         !t.failed && t.asking && "PERLU JAWABAN", !t.failed && t.held && "DITAHAN", t.limitMin && `batas ${t.limitMin} mnt${t.limitStop ? ", lewat = dihentikan" : ""}`,
         t.costMax && `batas biaya ${fmtUsd(t.costMax)}`, t.check && `cek: ${t.check}${t.checkOk ? " (lolos)" : t.checkRounds ? ` (gagal ${t.checkRounds}x)` : ""}`,
+        t.review && `review${reviewText(t) ? `: ${reviewText(t)}` : ""}`, t.app && `agent ${t.appName ?? t.app}`, t.merged && `digabung ke ${t.merged}`,
         t.worktree && `worktree${t.wtBranch ? ` ${t.wtBranch}` : ""}`, t.repeat && `${REPEATS[t.repeat]} ${t.atTime}`, !t.repeat && t.startAt && t.column === "todo" && `mulai ${fmtWhen(t.startAt)}`,
         t.sentAt && t.finishedAt && `durasi ${fmtDur(t.finishedAt - t.sentAt)}`, costText(t), diffText(t.diff)].filter(Boolean);
       out.push(`- [${c.id === "done" ? "x" : " "}] **${t.title}**${tags.length ? ` (${tags.join(", ")})` : ""}`);
@@ -148,6 +151,9 @@ export default class Kanban extends View {
     this.costOther = null; // batas biaya dari terminal yang gak ada di COSTS (mis. $1.50), dijaga waktu diedit
     this.carry = false;
     this.worktree = false;
+    this.review = shared("pixel-hq.review") === true; // pilihan terakhir diingat, juga setelah Herdr ditutup
+    this.app = null; // agent yang ngerjain: null = otomatis, atau { key, name } dari knownAgents()
+    this.known = new Map(); // mesin ("" = komputer ini) -> { at, ok, list: agent yang terpasang di sana }
     this.repeatIdx = 0;
     this.more = false; // baris OPSI LAIN kebuka
     this.templates = [];
@@ -175,7 +181,8 @@ export default class Kanban extends View {
     });
     load(cx);
     this.loadTemplates(cx);
-    cx.timer.every(2000, (cx) => { if (this.msg && Date.now() - this.msgAt > 8000) { this.msg = ""; cx.notify(); } load(cx); });
+    this.loadAgents(cx);
+    cx.timer.every(2000, (cx) => { if (this.msg && Date.now() - this.msgAt > 8000) { this.msg = ""; cx.notify(); } load(cx); this.loadAgents(cx); });
     this.title = InputState.new({ placeholder: "Judul task (ini yang dikirim ke agent)" });
     this.detail = InputState.new({ placeholder: "Detail tambahan (opsional)" });
     this.check = InputState.new({ placeholder: "Cek setelah kelar, mis. npm test" });
@@ -196,6 +203,24 @@ export default class Kanban extends View {
   }
 
   async close() { await this.discardImages(); }
+
+  // Agent yang terpasang di mesin space yang kepakai (form dan kartu yang ditahan). Dicek sekali per mesin.
+  loadAgents(cx) {
+    const sps = spaces(), held = this.tasks.filter((t) => t.held).map((t) => t.space);
+    for (const m of new Set([this.space(), ...sps.filter((s) => held.includes(s.id))].filter(Boolean).map((s) => s.machine ?? ""))) {
+      const k = this.known.get(m);
+      if (k && (k.ok || Date.now() - k.at < 60000)) continue; // yang gagal dicoba lagi semenit kemudian
+      const entry = { at: Date.now(), ok: false, list: [] };
+      this.known.set(m, entry);
+      cx.spawn(async (cx) => {
+        const l = await knownAgents(m ? { on: m } : {}).catch(() => null);
+        if (!l) return;
+        entry.ok = true; entry.list = l.filter((a) => a.installed && a.run?.length).map((a) => ({ key: a.key, name: a.name }));
+        cx.notify();
+      });
+    }
+  }
+  appsIn(sp) { return this.known.get(sp?.machine ?? "")?.list ?? []; }
 
   space() { const sp = spaces(); return sp[this.spaceIdx % Math.max(1, sp.length)] ?? null; }
 
@@ -305,6 +330,8 @@ export default class Kanban extends View {
     const dep = this.afterChoices()[this.afterIdx - 1];
     if (dep) { f.after = dep.id; f.afterTitle = dep.title; if (this.carry) f.carry = true; }
     if (pick) { f.target = pick.address; f.targetName = this.agentLabel(pick); }
+    if (this.app && (!pick || this.worktree)) { f.app = this.app.key; f.appName = this.app.name; }
+    if (this.review) f.review = true;
     if (this.imgs.length) f.images = this.imgs.map(({ file, w, h, bytes }) => ({ file, w, h, bytes }));
     const check = this.check.value().trim();
     if (check) f.check = check.slice(0, 500);
@@ -356,6 +383,8 @@ export default class Kanban extends View {
     this.carry = Boolean(task.carry);
     this.check.set_value(task.check ?? "");
     this.worktree = Boolean(task.worktree);
+    this.review = Boolean(task.review);
+    this.app = task.app ? { key: task.app, name: task.appName ?? task.app } : null;
     this.at.set_value(task.atTime ?? "");
     this.repeatIdx = Math.max(0, REPEAT_KEYS.indexOf(task.repeat ?? ""));
     if (task.check || task.costMax || task.carry || task.worktree || task.atTime) this.more = true;
@@ -487,6 +516,25 @@ export default class Kanban extends View {
       delete t.asking; delete t.askingSince; delete t.choices; t.column = "done"; t.finishedAt = now; t.note = "Kamu tandai kelar";
       const back = [t.prevModel && `/model ${t.prevModel}`, t.prevEffort && `/effort ${t.prevEffort}`].filter(Boolean);
       if (t.agent && back.length) t.restore = back; // dikirim mesin kanban waktu stafnya nganggur
+      if (t.mergeNext) { delete t.mergeNext; t.mergeWanted = true; }
+    }, cx);
+  }
+
+  // GABUNG dan LEWATI REVIEW cuma menandai; mesin kanban yang mengerjakan.
+  flag(id, key, when, text, cx) {
+    this.change((d) => {
+      const t = d.tasks.find((x) => x.id === id);
+      if (t && when(t)) { t[key] = true; t.note = text; delete t.mergeErr; }
+    }, cx);
+  }
+
+  // Task yang ditahan gara-gara Claude: kerjakan pakai agent lain.
+  useApp(id, app, cx) {
+    this.change((d) => {
+      const t = d.tasks.find((x) => x.id === id);
+      if (!t || t.column !== "doing" || t.failed || t.sentAt || t.agent) return;
+      t.app = app.key; t.appName = app.name; t.note = `Pindah ke ${app.name}, nunggu dikirim…`;
+      delete t.target; delete t.targetName; delete t.held;
     }, cx);
   }
 
@@ -508,8 +556,9 @@ export default class Kanban extends View {
 
   // Lihat perubahan task ini: ringkasan lalu diff lengkap sejak task dikirim, terminalnya tetap kebuka setelahnya.
   openDiff(task, cx) {
-    const g = task.git, base = String(g?.base ?? "");
-    if (!g?.top || !/^[0-9a-f]{7,64}$/.test(base)) return;
+    const g = task.git, hash = /^[0-9a-f]{7,64}$/;
+    if (!g?.top || !hash.test(g.base ?? "") || (g.tip && !hash.test(g.tip))) return;
+    const base = g.tip ? `${g.base} ${g.tip}` : g.base; // tip: task yang udah digabung, dilihat dari repo utamanya
     const remote = Boolean(spaces().find((s) => s.id === task.space)?.machine);
     const script = `git --no-pager diff --stat ${base}; echo; git diff ${base}; exec "\${SHELL:-sh}"`;
     if (remote || window()?.platform !== "windows") this.openTab(task, `diff ${task.title}`, g.top, ["sh", "-c", script], cx);
@@ -549,7 +598,7 @@ export default class Kanban extends View {
   clearDone(cx) {
     let gone = [];
     this.change((d) => {
-      const keep = (x) => x.column !== "done" || x.restore?.length;
+      const keep = (x) => x.column !== "done" || x.restore?.length || x.mergeWanted || x.merging || x.dropWanted != null; // lagi digabung: jangan ditinggal setengah jalan
       gone = d.tasks.filter((x) => !keep(x)).flatMap((x) => imagesOf(x).map((g) => g.file));
       d.tasks = d.tasks.filter(keep);
     }, cx, (d) => unlinkAll(unused(gone, d.tasks)));
@@ -654,7 +703,7 @@ export default class Kanban extends View {
             const t = { ...src };
             for (const k of RUNTIME) delete t[k];
             delete t.restore; delete t.target; delete t.targetName; // alamat terminal beda di tiap komputer
-            delete t.wtPath; delete t.wtBranch; delete t.runNow; // folder worktree juga
+            delete t.wtPath; delete t.wtBranch; delete t.wtRepo; delete t.wtBase; delete t.runNow; // folder worktree juga
             if (t.images !== undefined) {
               const imgs = imagesOf(t).filter((x) => haveImg.has(x.file));
               if (imgs.length < (Array.isArray(t.images) ? t.images.length : 1)) t.note = `${t.note ? `${t.note}. ` : ""}Gambar lampiran gak ikut (file-nya gak ada di komputer ini)`;
@@ -733,13 +782,18 @@ export default class Kanban extends View {
     const canEdit = task.column === "todo" || Boolean(task.failed);
     const asking = Boolean(task.asking && !task.failed && task.column === "doing"), held = Boolean(task.held && !task.failed && task.column === "doing" && !task.sentAt);
     const checking = Boolean((task.checking || task.checkWanted) && !task.failed && task.column === "doing");
+    const reviewing = Boolean(task.reviewing && !task.failed && task.column === "doing");
+    const merging = Boolean(task.mergeWanted || task.merging || task.dropWanted != null);
+    const canMerge = task.column === "done" && Boolean(task.wtPath && task.wtBranch) && !task.merged && !merging;
+    const others = held && !task.agent ? this.appsIn(spaces().find((s) => s.id === task.space)).filter((a) => a.key !== "claude" && a.key !== task.app).slice(0, 3) : [];
+    const review = reviewText(task);
     const canStop = task.column === "doing" && Boolean(task.sentAt && task.agent) && !task.failed && !task.stopWanted && !asking;
     const canLook = Boolean(task.agent) && agents().some((a) => a.address === task.agent);
     const cost = costText(task), diff = diffText(task.diff);
     const scheduled = task.column === "todo" && typeof task.startAt === "number";
     const repeating = task.column === "todo" && Boolean(task.repeat);
     const choices = Array.isArray(task.choices) ? task.choices.filter((c) => typeof c === "string" && c.trim()).slice(0, 5) : [];
-    const edge = editing ? "#89b4fa" : task.stopped ? "#fab387" : task.failed ? "#f38ba8" : asking ? "#f5c2e7" : held ? "#94e2d5" : checking ? CHECK_COLOR : task.overdue || task.overCost ? "#f9b84a" : repeating ? "#f9e2af" : t.border;
+    const edge = editing ? "#89b4fa" : task.stopped ? "#fab387" : task.failed ? "#f38ba8" : asking ? "#f5c2e7" : held ? "#94e2d5" : checking || reviewing ? CHECK_COLOR : task.mergeErr ? "#fab387" : task.overdue || task.overCost ? "#f9b84a" : repeating ? "#f9e2af" : t.border;
     const answerBox = this.answers.get(task.id);
     const answerRow = asking && canLook ? v_flex().gap(4)
       .when(choices.length > 0, (el) => el.child(h_flex().gap(4).flex_wrap().children(choices.map((c, n) =>
@@ -754,6 +808,7 @@ export default class Kanban extends View {
         .when(asking, (el) => el.child(this.tag("PERLU JAWABAN", "#f5c2e7")))
         .when(held, (el) => el.child(this.tag("DITAHAN", "#94e2d5")))
         .when(checking, (el) => el.child(this.tag("NGECEK", CHECK_COLOR)))
+        .when(reviewing, (el) => el.child(this.tag("DIREVIEW", CHECK_COLOR)))
         .when(repeating, (el) => el.child(this.tag("JADWAL", "#f9e2af")))
         .when(editing, (el) => el.child(this.tag("LAGI DIEDIT", "#89b4fa")))
         .child(div().flex_1().min_w(0).text_size(12.5).font_semibold().text_color(t.foreground).child(task.title)))
@@ -774,17 +829,22 @@ export default class Kanban extends View {
         .when(Boolean(task.costMax), (el) => el.child(this.tag(`$ maks ${fmtUsd(task.costMax)}${task.limitStop ? " ■" : ""}`, task.overCost ? "#f9b84a" : t.muted)))
         .when(Boolean(cost), (el) => el.child(this.tag(cost, "#a6e3a1")))
         .when(Boolean(task.check), (el) => el.child(this.tag(`✓ cek: ${task.check.slice(0, 24)}${task.checkOk ? " · lolos" : task.checkRounds ? ` · gagal ${task.checkRounds}x` : ""}`, task.checkOk ? "#a6e3a1" : CHECK_COLOR)))
-        .when(Boolean(task.worktree), (el) => el.child(this.tag(`⎇ ${task.wtBranch ?? "worktree baru"}`, "#b4befe")))
+        .when(Boolean(task.review), (el) => el.child(this.tag(`◎ review${review ? ` · ${review}` : ""}${task.reviewCost ? ` · $${task.reviewCost.toFixed(2)}` : ""}`, task.reviewOk ? "#a6e3a1" : task.reviewErr ? "#fab387" : CHECK_COLOR)))
+        .when(Boolean(task.app), (el) => el.child(this.tag(task.appName ?? task.app, "#f9b84a")))
+        .when(Boolean(task.worktree && !task.merged), (el) => el.child(this.tag(`⎇ ${task.wtBranch ?? "worktree baru"}`, "#b4befe")))
+        .when(Boolean(task.merged), (el) => el.child(this.tag(`⎇ digabung ke ${task.merged} ✓`, "#a6e3a1")))
         .when(Boolean(diff), (el) => el.child(this.tag(diff, "#a6e3a1")))
         .when(task.source === "terminal", (el) => el.child(this.tag("⌨ terminal", t.dim)))
         .when(Boolean(task.overdue && task.column === "doing"), (el) => el.child(this.tag("LEWAT BATAS", "#f9b84a")))
         .when(Boolean(task.overCost && task.column === "doing"), (el) => el.child(this.tag("LEWAT BIAYA", "#f9b84a")))
         .when(Boolean(task.restore?.length), (el) => el.child(this.tag("ngembaliin model…", "#cba6f7"))))
-      .when(Boolean(task.note), (el) => el.child(div().text_size(10).text_color(task.stopped ? "#fab387" : task.failed ? "#f38ba8" : asking ? "#f5c2e7" : held ? "#94e2d5" : checking ? CHECK_COLOR : task.column === "doing" ? "#f9b84a" : t.dim).child(task.note)))
+      .when(Boolean(task.note), (el) => el.child(div().text_size(10).text_color(task.stopped || task.mergeErr ? "#fab387" : task.failed ? "#f38ba8" : asking ? "#f5c2e7" : held ? "#94e2d5" : checking ? CHECK_COLOR : task.column === "doing" ? "#f9b84a" : t.dim).child(task.note)))
       .when(Boolean(result), (el) => el.child(this.fold(`hasil-${task.id}`, `${asking ? "PERTANYAAN STAF" : "HASIL"}${task.resultFrom === "layar" ? " (dari layar terminal)" : ""}`,
         asking ? "#f5c2e7" : "#a6e3a1", result, "Klik buat lihat hasil lengkap")))
       .when(Boolean(task.checkLog && (task.failed || task.checkRounds || task.checkOk)), (el) => el.child(this.fold(`cek-${task.id}`, `OUTPUT CEK${task.checkOk ? " (lolos)" : ""}`,
         task.checkOk ? "#a6e3a1" : CHECK_COLOR, task.checkLog, "Klik buat lihat output cek lengkap")))
+      .when(Boolean(task.reviewLog), (el) => el.child(this.fold(`review-${task.id}`, task.reviewOk ? "CATATAN REVIEW" : "TEMUAN REVIEW",
+        task.reviewOk ? "#a6e3a1" : CHECK_COLOR, task.reviewLog, "Klik buat lihat review lengkap")))
       .when(Boolean(answerRow), (el) => el.child(answerRow))
       .child(h_flex().gap(4).flex_wrap()
         .when(i > 0, (el) => el.child(this.btn(`l-${task.id}`, "◀", t.muted, (cx) => this.move(task.id, COLS[i - 1].id, cx), `Pindah ke ${COLS[i - 1].label.toLowerCase()}`)))
@@ -797,10 +857,15 @@ export default class Kanban extends View {
           asking ? "Buka terminal staf (buat jawab panjang atau lihat konteksnya). Setelah dijawab, task jalan lagi sendiri." : "Buka terminal staf yang pegang task ini")))
         .when(asking, (el) => el.child(this.btn(`k-${task.id}`, "KELAR ✓", "#a6e3a1", (cx) => this.markDone(task.id, cx), "Anggap task ini udah beres tanpa jawab pertanyaannya (pindah ke Selesai)")))
         .when(held, (el) => el.child(this.btn(`h-${task.id}`, "KIRIM AJA", "#94e2d5", (cx) => this.sendAnyway(task.id, cx), "Kirim sekarang walau lagi ditahan (usage hampir habis, atau stafnya lagi nanya)")))
+        .children(others.map((a) => this.btn(`pakai-${a.key}-${task.id}`, `PAKAI ${a.name.toUpperCase()}`, "#f9b84a", (cx) => this.useApp(task.id, a, cx), `Kerjakan task ini pakai ${a.name}, gak usah nunggu Claude`)))
+        .when(reviewing && !task.reviewSkip, (el) => el.child(this.btn(`rv-${task.id}`, "LEWATI REVIEW", CHECK_COLOR, (cx) => this.flag(task.id, "reviewSkip", (x) => x.reviewing, "Review dilewati…", cx), "Gak usah nunggu review: task langsung masuk Selesai")))
+        .when(canMerge, (el) => el.child(this.btn(`gb-${task.id}`, `GABUNG${task.wtBase ? ` → ${task.wtBase.slice(0, 20)}` : ""}`, "#a6e3a1",
+          (cx) => this.flag(task.id, "mergeWanted", (x) => x.column === "done" && x.wtPath && !x.merging, "Mau digabung…", cx),
+          `Gabungkan ${task.wtBranch} ke ${task.wtBase ?? "branch yang lagi aktif di repo utama"}. Perubahan yang belum di-commit di worktree di-commit dulu. Setelah kegabung, tab agent, folder worktree, dan branch-nya dihapus. Kalau bentrok, repo utama gak disentuh dan agent disuruh membereskan.`)))
         .when(Boolean(task.git?.base) && (task.column === "done" || Boolean(task.failed)), (el) => el.child(this.btn(`diff-${task.id}`, "DIFF ▸", "#a6e3a1", (cx) => this.openDiff(task, cx),
           "Buka tab baru berisi perubahan file sejak task ini dikirim (git diff)")))
-        .when(Boolean(task.wtPath), (el) => el.child(this.btn(`wt-${task.id}`, "FOLDER ▸", "#b4befe", (cx) => this.openTab(task, task.wtBranch ?? task.title, task.wtPath, null, cx),
-          `Buka terminal di worktree task ini (${task.wtBranch ?? ""}). Gabungkan branch-nya sendiri kalau udah oke.`)))
+        .when(Boolean(task.wtPath && !merging), (el) => el.child(this.btn(`wt-${task.id}`, "FOLDER ▸", "#b4befe", (cx) => this.openTab(task, task.wtBranch ?? task.title, task.wtPath, null, cx),
+          `Buka terminal di worktree task ini (${task.wtBranch ?? ""})`)))
         .when(Boolean(task.failed) || task.column === "done", (el) => el.child(this.btn(`u-${task.id}`, "ULANGI ↻", "#f38ba8", (cx) => this.retry(task.id, cx), "Kirim ulang task ini ke agent")))
         .when(canEdit && !editing, (el) => el.child(this.btn(`e-${task.id}`, "EDIT", "#89b4fa", (cx) => this.startEdit(task, cx), "Ubah judul, detail, dan pilihan task ini di form atas")))
         .when(canUp, (el) => el.child(this.btn(`up-${task.id}`, "▲", t.muted, (cx) => this.nudge(task.id, -1, cx), "Naikkan urutan")))
@@ -866,6 +931,10 @@ export default class Kanban extends View {
       "Prioritas tinggi dikirim duluan kalau beberapa task nunggu staf yang sama.", () => { this.priIdx = (this.priIdx + 1) % PRIORITIES.length; }, PRI_COLOR[PRIORITIES[this.priIdx]] ?? "#cba6f7");
     const limitBtn = cyc("pilih-batas", `BATAS: ${this.limitIdx ? `${LIMITS[this.limitIdx]} mnt` : "tanpa"} ▾`, this.limitIdx,
       "Batas waktu kerja agent. Lewat batas = notifikasi dan kartunya ditandai; atur di LEWAT BATAS apakah agent sekalian dihentikan.", () => { this.limitIdx = (this.limitIdx + 1) % LIMITS.length; }, "#f9b84a");
+    const apps = this.appsIn(sp), follow = Boolean(pick && !this.worktree);
+    const appBtn = this.app || apps.some((a) => a.key !== "claude") ? cyc("pilih-app", `AGENT: ${follow ? "ikut staf" : this.app?.name ?? "otomatis"} ▾`, this.app && !follow,
+      "Program yang ngerjain task ini. Otomatis = staf mana pun yang nganggur, dan tab baru pakai Claude. MODEL dan EFFORT cuma berlaku buat Claude.", () => {
+        const l = [null, ...apps]; this.app = l[(l.findIndex((a) => a?.key === this.app?.key) + 1) % l.length]; }, "#f9b84a") : null;
     const cost = this.costIdx ? COSTS[this.costIdx] : this.costOther;
     const overBtn = cyc("pilih-lewat", `LEWAT BATAS: ${this.limitStop ? "hentikan" : "ingatkan"} ▾`, this.limitStop,
       "Berlaku buat batas waktu dan batas biaya. Ingatkan = cuma notifikasi. Hentikan = agent disuruh berhenti (kayak tombol STOP), kartunya ditandai dihentikan dan bisa diulang.", () => { this.limitStop = !this.limitStop; }, "#fab387");
@@ -888,6 +957,9 @@ export default class Kanban extends View {
       "Hasil task yang dipilih di SETELAH ditempel di bawah task ini waktu dikirim ke agent.", (cx) => { if (!dep) { this.say("Pilih dulu task di SETELAH.", cx); return; } this.carry = !this.carry; }, "#89dceb");
     const wtBtn = cyc("pilih-worktree", `WORKTREE: ${this.worktree ? "ya" : "gak"} ▾`, this.worktree,
       "Ya = task dikerjain agent baru di git worktree dan branch sendiri (kanban/<judul>), jadi gak nabrak task lain di repo yang sama. Folder space-nya harus repo git.", () => { this.worktree = !this.worktree; }, "#b4befe");
+    const reviewBtn = cyc("pilih-review", `REVIEW: ${this.review ? "nyala" : "mati"} ▾`, this.review,
+      "Nyala = setelah agent selesai (dan CEK lolos), Claude kedua membaca diff-nya dan mencari bug. Temuannya dikirim balik ke agent, paling banyak 2x. Butuh repo git, dan nambah pemakaian Claude. Pilihan terakhirmu diingat.",
+      () => { this.review = !this.review; setShared("pixel-hq.review", this.review); }, CHECK_COLOR);
     const repeatBtn = cyc("pilih-ulang", `ULANG: ${this.repeatIdx ? REPEATS[REPEAT_KEYS[this.repeatIdx]] : "sekali"} ▾`, this.repeatIdx,
       "Sekali = task masuk Antrean dan jalan sendiri di JAM itu. Tiap hari / hari kerja = jadi jadwal: tiap jam itu salinannya dijalankan.", () => { this.repeatIdx = (this.repeatIdx + 1) % REPEAT_KEYS.length; }, "#f9e2af");
     const tp = this.templates[this.tplIdx - 1];
@@ -913,22 +985,23 @@ export default class Kanban extends View {
     const form = compact
       ? v_flex().gap(6).child(field(this.title)).child(field(this.detail))
         .child(h_flex().gap(6).child(spaceBtn).child(agentBtn))
+        .when(Boolean(appBtn), (el) => el.child(h_flex().gap(6).child(appBtn)))
         .child(h_flex().gap(6).child(modelBtn).child(effortBtn))
         .child(h_flex().gap(6).child(priBtn).child(limitBtn))
         .when(showOver, (el) => el.child(h_flex().gap(6).child(overBtn)))
         .child(h_flex().gap(6).child(afterBtn).child(imgBtn))
-        .child(h_flex().gap(6).child(moreBtn).child(div().flex_1()).child(addBtn))
+        .child(h_flex().gap(6).child(reviewBtn).child(moreBtn).child(div().flex_1()).child(addBtn))
         .when(this.more, (el) => el.child(more))
       : v_flex().gap(8)
         .child(h_flex().gap(8).items_center().child(field(this.title)).child(field(this.detail, 260)).child(addBtn))
-        .child(h_flex().gap(6).items_center().flex_wrap().child(spaceBtn).child(agentBtn).child(modelBtn).child(effortBtn).child(priBtn).child(limitBtn).when(showOver, (el) => el.child(overBtn)).child(afterBtn).child(imgBtn).child(moreBtn))
+        .child(h_flex().gap(6).items_center().flex_wrap().child(spaceBtn).child(agentBtn).when(Boolean(appBtn), (el) => el.child(appBtn)).child(modelBtn).child(effortBtn).child(priBtn).child(limitBtn).when(showOver, (el) => el.child(overBtn)).child(afterBtn).child(imgBtn).child(reviewBtn).child(moreBtn))
         .when(this.more, (el) => el.child(more));
     const formBox = form
       .when(n > 0, (el) => el.child(this.imageRow("form", this.imgs, true)))
       .on_drop((e, cx) => { const paths = e?.paths ?? []; if (paths.length) cx.spawn(async (cx) => this.addFiles(paths, cx)); });
     const column = (c, full) => {
       const list = sortedIn(this.tasks, c.id), failed = list.filter((x) => x.failed && !x.stopped).length, asking = list.filter((x) => x.asking && !x.failed).length;
-      const checking = list.filter((x) => (x.checking || x.checkWanted) && !x.failed).length;
+      const checking = list.filter((x) => (x.checking || x.checkWanted || x.reviewing) && !x.failed).length;
       return v_flex().flex_1().h_full().min_w(0).gap(8).p(8).bg(t.background).rounded(8)
         .child(h_flex().gap(6).items_center().child(div().size(7).bg(c.color)).child(div().text_size(11).font_bold().text_color(c.color).child(c.label)).child(div().text_size(10).text_color(t.dim).child(String(list.length)))
           .when(asking > 0, (el) => el.child(div().text_size(10).text_color("#f5c2e7").child(`${asking} nanya`)))

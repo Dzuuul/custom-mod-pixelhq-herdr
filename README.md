@@ -19,6 +19,9 @@ antarmuka berbahasa Indonesia santai, papan kanban yang bisa menyuruh agent kerj
 | **Papan Kanban** (dialog 3 kolom + panel kanan) dan mesin yang mengirim task ke staf, dengan **EDIT**, **STOP**, dan **LIHAT** di kartu | `company-kanban`, `company-status/kanban.js`, `layouts/pixel-hq.json` |
 | Kanban yang **tahu kapan berhenti**: task ditahan kalau usage Claude hampir habis, kartu **PERLU JAWABAN** kalau staf nanya balik, batas waktu yang bisa menghentikan agent, dan biaya/token per task | `company-status/kanban.js`, `company-kanban` |
 | Kanban yang **bisa ditinggal** (2.8): **CEK** otomatis setelah agent berhenti (gagal = agent disuruh benerin), **jawab dari kartu**, **worktree** per task dan ringkasan **diff**, **bawa hasil** task sebelumnya, **batas biaya**, **jadwal** (jam mulai, tiap hari, hari kerja) dan **template** | `company-status/kanban.js`, `company-kanban` |
+| Kanban yang **membereskan sendiri** (2.9): [**REVIEW**](#review-otomatis) oleh Claude kedua (bisa dinyalakan/dimatikan), [**GABUNG**](#gabung-hasil-worktree) hasil worktree ke branch asalnya, dan pilihan **AGENT** per task (Codex, OpenCode, dll.) | `company-status/kanban-review.js`, `company-status/kanban-git.js`, `company-kanban` |
+| **Lanjutkan sesi** Claude Code lama dengan satu klik, dan cari prompt lama | `company-usage` |
+| **Menu nama folder** di header panel: salin jalur, terminal baru, buka di VS Code atau pengelola file | `company-pane/folder.js` |
 | **Notifikasi ke HP** (ntfy, Discord, Slack, Telegram) waktu task kelar, nanya balik, atau gagal, kalau jendela Herdr lagi gak kamu lihat | `company-status/kanban.js`, `company-kanban` |
 | **Rekap kanban**: task kelar/gagal per hari, per staf, dan per model, plus biaya dan durasi | `company-usage`, `company-status/kanban.js` |
 | HASIL buat **agent selain Claude** (dari layar terminal), space di **mesin lain** (`hc machine`), dan **judul jendela** yang ikut isi kanban | `company-status` |
@@ -141,7 +144,10 @@ Buka lewat tombol **KANBAN** (bar atas = panel kanan, status bar = dialog lebar)
    - **PRIORITAS**: `tinggi` dikirim duluan kalau beberapa task nunggu staf yang sama,
    - **BATAS**: batas waktu kerja agent (10/30/60/120 menit), lalu **LEWAT BATAS**: `ingatkan` (notifikasi + kartu
      ditandai) atau `hentikan` (agent disuruh berhenti, kartu ditandai DIHENTIKAN). Waktu nunggu jawabanmu gak dihitung,
+   - **AGENT** (muncul kalau ada agent selain Claude yang terpasang): Codex, OpenCode, Gemini, Antigravity, dll.
+     `otomatis` = staf mana pun yang nganggur, dan tab baru pakai Claude. MODEL dan EFFORT cuma berlaku buat Claude,
    - **SETELAH**: task ini baru dikirim setelah task yang dipilih masuk Selesai,
+   - **REVIEW**: `nyala` = hasilnya diperiksa Claude kedua (lihat [Review otomatis](#review-otomatis)),
    - **+ GAMBAR**: lampirkan gambar (lihat [Gambar di task](#gambar-di-task)),
    - **OPSI LAIN ▾**: CEK, BIAYA MAKS, BAWA HASIL, WORKTREE, JAM dan ULANG, dan TEMPLATE (lihat bawah).
 2. **+ TAMBAH** → masuk kolom **Antrean**.
@@ -178,14 +184,14 @@ dibantu?"), klik **KELAR ✓**. Selama nunggu jawaban, task yang menunggu task i
 task lain, dan model/effort-nya belum dikembalikan.
 
 **DITAHAN** (hijau toska): kalau usage Claude sesi 5 jam atau minggu ini sudah **95%** ke atas, task yang belum terkirim
-ke staf Claude ditunda, dengan catatan kapan usage-nya reset (mis. "dikirim setelah reset 14:00"). Task dikirim sendiri
+ke staf Claude ditunda (**PAKAI CODEX** dkk. di kartunya memindahkannya ke agent lain yang terpasang), dengan catatan kapan usage-nya reset (mis. "dikirim setelah reset 14:00"). Task dikirim sendiri
 setelah reset. Task juga **DITAHAN** kalau balasan terakhir staf Claude tujuannya berupa pertanyaan (termasuk dari obrolanmu
 sendiri), biar task gak terkirim sebagai jawaban. **KIRIM AJA** mengirimnya sekarang juga. Staf selain Claude Code gak ditahan. Butuh statusLine Pixel HQ
 (sumber angka usage-nya).
 
 **Task gagal** ditandai merah (kartu tetap di kolom "Sedang dikerjakan") kalau: pengiriman gagal 5 kali,
 stafnya hilang sebelum kelar, tab agent baru gak muncul dalam 1 menit, balasan agent berupa error
-(`API Error`, batas usage), atau CEK-nya masih gagal setelah 3 kali dibenerin. Notifikasi muncul dan jumlahnya tampil
+(`API Error`, batas usage), CEK-nya masih gagal setelah 3 kali dibenerin, atau REVIEW masih nemu masalah setelah 2 kali. Notifikasi muncul dan jumlahnya tampil
 di tombol KANBAN.
 
 ### OPSI LAIN
@@ -204,7 +210,7 @@ di tombol KANBAN.
 - **WORKTREE**: task dikerjain agent Claude baru di git worktree dan branch sendiri, jadi beberapa task bisa jalan bareng
   di repo yang sama tanpa saling timpa. Branch-nya `kanban/<judul>-<id>`, foldernya `<repo>/../.worktrees/<repo>-kanban-…`
   (sama dengan worktree crew Pixel HQ). Folder space-nya harus repo git. Kartunya menampilkan branch-nya; **FOLDER ▸**
-  membuka terminal di sana. Gabungkan branch-nya sendiri kalau udah oke. ULANGI memakai worktree yang sama; HAPUS gak
+  membuka terminal di sana, **GABUNG** memasukkan hasilnya (lihat [Gabung](#gabung-hasil-worktree)). ULANGI memakai worktree yang sama; HAPUS gak
   menghapus worktree atau branch-nya.
 - **JAM** (mis. `22:00`) dan **ULANG**: `sekali` = task nunggu di Antrean dengan tanda `⏰ mulai …`, lalu jalan sendiri
   di jam itu. `tiap hari` / `hari kerja` (Sen–Jum) = jadi **JADWAL**: tiap jam itu salinannya dijalankan, jadwalnya
@@ -215,8 +221,37 @@ di tombol KANBAN.
   berikutnya; **HAPUS TEMPLATE** menghapus yang lagi dipilih. Disimpan di `~/.config/herdr-app/pixel-hq-kanban-templates.json`.
   Gambar lampiran gak ikut disimpan di template.
 
-Model, effort, CEK, BIAYA, dan WORKTREE tetap terpilih buat task berikutnya; JAM, ULANG, dan BAWA HASIL cuma buat
+Model, effort, AGENT, CEK, REVIEW, BIAYA, dan WORKTREE tetap terpilih buat task berikutnya; JAM, ULANG, dan BAWA HASIL cuma buat
 task yang barusan ditambah.
+
+### Review otomatis
+
+Tombol **REVIEW: nyala/mati** di form. Pilihan terakhirmu diingat, juga setelah Herdr ditutup. Kalau nyala, setelah agent
+berhenti dan CEK-nya lolos, Claude kedua membaca diff task itu dan mencari bug. Kartunya ditandai **DIREVIEW**.
+
+- Gak ada masalah = pindah ke Selesai dengan tanda `review · lolos`.
+- Ada masalah = daftarnya dikirim ke agent buat dibenerin (**TEMUAN REVIEW** di kartu), lalu dicek dan direview lagi.
+  Paling banyak **2 kali**; kalau masih ada masalah, kartunya gagal dan kamu yang memutuskan.
+- **LEWATI REVIEW** di kartu = gak usah ditunggu, langsung Selesai.
+- Review yang gak bisa jalan (bukan repo git, gak ada file yang berubah, usage Claude 95% ke atas, `claude` gak ketemu)
+  gak bikin task gagal, tapi kartunya ditandai `review · gak jalan` dengan alasannya. Gak pernah dianggap lolos.
+- Reviewer-nya `claude -p` di folder task, cuma dikasih alat baca (Read, Grep, Glob): gak bisa mengubah file atau
+  menjalankan perintah. Modelnya sama dengan MODEL task, atau bawaan Claude Code. Butuh Claude Code yang punya `--safe-mode`.
+- Pemakaian Claude bertambah. Biayanya tampil di kartu dan ikut di rekap, tapi gak dihitung ke BIAYA MAKS.
+
+### Gabung hasil worktree
+
+Tombol **GABUNG → main** di kartu Selesai yang pakai WORKTREE (nama branch-nya = branch repo waktu worktree dibuat):
+
+1. perubahan yang belum di-commit di worktree di-commit di branch task itu (pesannya = judul task),
+2. digabung ke branch asalnya di repo utama (`git merge`, di komputermu aja, gak di-push),
+3. tab agent-nya ditutup, folder worktree dan branch-nya dihapus. File yang diabaikan git (`node_modules`, `.env`) di
+   worktree ikut hilang. Percakapannya tetap tercatat di RIWAYAT SESI, tapi gak bisa dilanjutkan karena foldernya udah gak ada.
+
+Bentrok ketahuan lewat gabungan percobaan di worktree, jadi **repo utama gak pernah ditinggal setengah jadi**. Agent disuruh
+membereskannya (paling banyak 2 kali), lalu digabung sendiri. GABUNG ditolak, dengan alasannya di kartu, kalau repo utama
+lagi di branch lain, ada merge yang belum selesai, agent-nya masih kerja, atau perubahanmu yang belum di-commit ikut kena.
+Staf yang kerja di worktree gak dikasih task lain secara otomatis.
 
 ### Notifikasi ke HP
 
@@ -270,6 +305,7 @@ pixel-hq-task -k -s api -m sonnet -e high -p tinggi --batas 30 --hentikan "Revie
 git diff | pixel-hq-task -k -d - "Review perubahan ini"    # detail dari stdin
 pixel-hq-task -k --cek "npm test" --biaya 2 --hentikan "Perbaiki bug login"   # CEK dan batas biaya
 pixel-hq-task -k --worktree "Fitur export CSV"             # worktree dan branch sendiri
+pixel-hq-task -k --review --agent codex "Rapikan modul auth"  # dikerjain Codex, direview Claude
 pixel-hq-task --jam 09:00 --ulang kerja "Cek dependensi"   # jadwal tiap hari kerja jam 09:00
 pixel-hq-task -h                                           # semua pilihan
 ```
@@ -286,6 +322,7 @@ pixel-hq-task "Perbaiki tes yang gagal"
 pixel-hq-task -Kerjakan -Space api -Model sonnet -Batas 30 -Hentikan "Review PR #12"
 git diff | pixel-hq-task -K -Stdin "Review perubahan ini"
 pixel-hq-task -Kerjakan -Cek "npm test" -Biaya 2 -Worktree "Perbaiki bug login"
+pixel-hq-task -Kerjakan -Review -Agent codex "Rapikan modul auth"
 pixel-hq-task -Jam 09:00 -Ulang kerja "Cek dependensi"
 ```
 
@@ -352,7 +389,10 @@ Kuota mingguan dibagi per hari, biar gak habis di tengah minggu. Buka tab **JATA
 Tab **RIWAYAT SESI** di dialog Usage menampilkan tiap sesi Claude Code di komputer ini, yang terakhir aktif paling atas:
 waktu mulai, prompt pertama, staf dan folder, model, durasi, dan biaya. Klik satu sesi buat lihat prompt pertama,
 balasan terakhir, jumlah prompt dan token, perintah `claude --resume <id>`, dan lokasi transkrip lengkapnya.
-**PERIODE** memilih 7, 30, atau 90 hari.
+**PERIODE** memilih 7, 30, atau 90 hari. Kotak **Cari** mencari prompt, balasan, folder, staf, dan model di semua periode.
+
+**LANJUTKAN ▸** membuka tab baru di folder sesi itu dan melanjutkan percakapannya. Kalau sesinya masih kebuka di sebuah
+terminal, tombolnya jadi **BUKA TERMINALNYA ▸**. Sesi WSL dibuka di distro WSL bawaan.
 
 - Dicatat oleh hook aktivitas ke `~/.local/state/pixel-hq/claude-sessions.json`, 90 hari dan maksimal 500 sesi.
   Sesi di luar Herdr juga tercatat (tanpa nama staf). Sesi tanpa prompt gak dicatat.
@@ -382,6 +422,8 @@ Di bawah nama tiap staf ada `Ngerjain <Folder>` selama agent-nya bekerja atau nu
 (label `agent.cwd` dari statusline; kalau gak ada, folder panelnya). Folder home gak ditampilkan.
 Di bawahnya ada model dan effort (mis. `Sonnet 5.5 · medium`), juga dari statusline.
 
+- **Klik nama foldernya** di header panel buat menunya: salin jalurnya, terminal baru di sini, buka di VS Code, atau buka di
+  Explorer/Finder/pengelola file. Folder WSL dibuka lewat distronya. Folder di mesin lain cuma bisa disalin dan dibuka terminal.
 - **Di header panel:** nama folder yang lagi dipakai selalu tampil di atas terminal, juga waktu isinya di-scroll. Warnanya
   sama dengan di meja staf, jalur lengkapnya di sebelahnya (atau di tooltip kalau panelnya sempit).
 - **Warna per proyek:** nama folder selalu dapat warna yang sama (warnanya cuma 8, jadi bisa ada yang kembar).
@@ -533,7 +575,7 @@ Tiap push dan pull request menjalankan [GitHub Actions](.github/workflows/tes.ym
 - **Linux**:
   - pemeriksaan repo (`tests/check_repo.py`): daftar file updater cocok dengan isi repo, skrip Windows ASCII,
     JSON valid, file yang dipakai beberapa mod (`state.js`, `budget.js`, `clipimg.js`) sama,
-  - tes JavaScript mod di gjs (`tests/run-js.sh`): mesin kanban (termasuk gambar lampiran, CEK, jadwal, worktree, diff,
+  - tes JavaScript mod di gjs (`tests/run-js.sh`): mesin kanban (termasuk gambar lampiran, CEK, REVIEW, jadwal, worktree, GABUNG dengan git sungguhan, diff,
     notifikasi HP, rekap, mesin lain), baca state dari WSL, jatah harian, dialog kanban, updater,
     pratinjau tempelan (termasuk perkiraan token dari contoh dokumentasi API),
   - pasang dan copot di home tiruan (`tests/linux-install.sh`): install, statusLine, hook Stop, `pixel-hq-task`,

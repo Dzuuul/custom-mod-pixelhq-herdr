@@ -4,6 +4,7 @@
 #   pixel-hq-task -Space api -Model sonnet -Effort high -Prioritas tinggi -Batas 30 -Hentikan "Judul"
 #   git diff | pixel-hq-task -Kerjakan -Stdin "Review perubahan ini"     detail dibaca dari stdin
 #   pixel-hq-task -Kerjakan -Cek "npm test" -Biaya 2 -Worktree "Judul"   cek setelah kelar, batas biaya, worktree sendiri
+#   pixel-hq-task -Kerjakan -Review -Agent codex "Judul"         direview Claude kedua setelah kelar, dikerjain Codex
 #   pixel-hq-task -Jam 09:00 -Ulang kerja "Cek dependensi"              jadwal tiap hari kerja jam 09:00
 # Bukan "-Detail -" seperti versi Linux: powershell.exe -File (yang dipakai pixel-hq-task.cmd) gak bisa menerima
 # argumen "-" sendirian, prosesnya langsung keluar dengan kode 5 tanpa pesan sebelum skrip ini jalan.
@@ -28,6 +29,8 @@ param(
   [string]$Cek = '',
   [double]$Biaya = 0,
   [switch]$Worktree,
+  [switch]$Review,
+  [string]$Agent = '',
   [string]$Jam = '',
   [string]$Ulang = ''
 )
@@ -37,6 +40,7 @@ function Show-Usage {
   Write-Host 'pakai: pixel-hq-task [-Kerjakan] [-Detail TEKS | -Stdin] [-Space NAMA] [-Model opus|sonnet|haiku|fable]'
   Write-Host '                     [-Effort low|medium|high|xhigh|max] [-Prioritas tinggi|normal|rendah]'
   Write-Host '                     [-Batas MENIT] [-Biaya USD] [-Hentikan] [-Cek PERINTAH] [-Worktree]'
+  Write-Host '                     [-Review] [-Agent claude|codex|opencode|gemini|...]'
   Write-Host '                     [-Jam HH:MM [-Ulang harian|kerja]] "Judul task"'
   Write-Host 'Tanpa -Space: space terminal Herdr tempat perintah ini jalan, kalau bukan di Herdr: space yang lagi dibuka.'
   Write-Host '-Cek: dijalankan di folder agent setelah dia berhenti (mis. "npm test"); gagal = agent disuruh benerin, sampai 3x.'
@@ -60,6 +64,7 @@ if ($Jam) {
   $clock = ('{0:D2}:{1}' -f [int]$Matches[1], $Matches[2])
 }
 if ($Ulang -and $Ulang -notin @('harian', 'kerja')) { Stop-Usage "ulang '$Ulang' gak dikenal (pilih: harian, kerja)" }
+if ($Agent -and $Agent -cnotmatch '^[a-z0-9_-]{1,40}$') { Stop-Usage '-Agent pakai nama pendeknya, mis. codex' }
 if ($Ulang -and -not $clock) { Stop-Usage '-Ulang butuh -Jam' }
 if ($clock -and $Kerjakan) { Stop-Usage '-Kerjakan gak bisa bareng -Jam (task berjadwal nunggu di Antrean sampai jamnya)' }
 if ($Stdin -and $Detail -and $Detail -ne '-') { Stop-Usage 'pilih salah satu: -Detail TEKS atau -Stdin' }
@@ -100,6 +105,8 @@ if ($Hentikan) { $entry['limitStop'] = $true }
 $c = $Cek.Trim()
 if ($c) { $entry['check'] = $(if ($c.Length -gt 500) { $c.Substring(0, 500) } else { $c }) }
 if ($Worktree) { $entry['worktree'] = $true }
+if ($Review) { $entry['review'] = $true }
+if ($Agent) { $entry['app'] = $Agent }
 if ($clock) { $entry['atTime'] = $clock; if ($Ulang) { $entry['repeat'] = $Ulang } }
 
 $inbox = Join-Path $Cfg 'pixel-hq-kanban-inbox.json'
