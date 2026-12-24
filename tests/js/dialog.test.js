@@ -47,5 +47,18 @@ for (const [at, rep] of [["09:00", "kerja"], ["11:00", undefined], ["09:00", "ha
   for (const from of [base, base + 2 * 86400000, base + 13 * 3600000]) ok(mod.nextRun(at, rep, from) === engine.nextRun(at, rep, from), `nextRun(${at}, ${rep}) sama`);
 }
 
+// KELAR ✓ dan ULANGI: method-nya diambil dari sumbernya, change() dijalankan langsung di atas papan
+{
+  const line = (start) => src.slice(src.indexOf(start), src.indexOf("\n  }\n", src.indexOf(start)) + 4);
+  const RUNTIME = grab("const RUNTIME = [", "];");
+  const make = () => new Function(`${RUNTIME}\nreturn { change(fn) { fn(this.d); }, resetForm() {},\n${line("  markDone(id, cx) {")},\n${line("  retry(id, cx) {")} };`)();
+  const act = (name, t) => { const o = make(); o.d = { tasks: [t] }; o[name](t.id); return t; };
+  const asked = act("markDone", { id: "a", column: "doing", asking: true, askingSince: Date.now() - 60000, agent: "t1", prevModel: "opus", prevEffort: "high" });
+  ok(asked.column === "done" && !asked.asking && JSON.stringify(asked.restore) === JSON.stringify(["/model opus", "/effort high"]), "KELAR: model dan effort staf dikembalikan");
+  ok(asked.askedMs >= 60000 && !asked.askingSince, "KELAR: waktu nunggu jawaban gak ikut durasi");
+  const again = act("retry", { id: "a", column: "doing", failed: "x", agent: "t1", restore: ["/model opus"], oldPanes: ["p1"], byTab: "a" });
+  ok(!again.restore && !again.oldPanes && !again.agent && again.column === "doing", "ULANGI: pemulihan model lama batal, sisa kali jalan sebelumnya dibuang");
+}
+
 print(`${passed} lolos, ${failed} gagal`);
 if (failed) imports.system.exit(1);

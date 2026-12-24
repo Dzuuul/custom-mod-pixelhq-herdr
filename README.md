@@ -382,6 +382,8 @@ Di bawah nama tiap staf ada `Ngerjain <Folder>` selama agent-nya bekerja atau nu
 (label `agent.cwd` dari statusline; kalau gak ada, folder panelnya). Folder home gak ditampilkan.
 Di bawahnya ada model dan effort (mis. `Sonnet 5.5 · medium`), juga dari statusline.
 
+- **Di header panel:** nama folder yang lagi dipakai selalu tampil di atas terminal, juga waktu isinya di-scroll. Warnanya
+  sama dengan di meja staf, jalur lengkapnya di sebelahnya (atau di tooltip kalau panelnya sempit).
 - **Warna per proyek:** nama folder selalu dapat warna yang sama (warnanya cuma 8, jadi bisa ada yang kembar).
 - **Judul sesi:** judul yang dipasang Claude (mis. `Peta port VPS`) tampil di bawah folder; lengkapnya di tooltip.
 - **Cari staf:** nama folder dan judul sesi ikut dicari.

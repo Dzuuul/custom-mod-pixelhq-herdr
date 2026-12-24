@@ -10,11 +10,12 @@ command -v python3 >/dev/null || { echo "python3 dibutuhin." >&2; exit 1; }
 # 1. backup kondisi lama
 BK="$HOME/backups/herdr/sebelum-custom-pixelhq-$(date +%Y%m%d-%H%M%S).tar.gz"
 mkdir -p "$(dirname "$BK")"
-FILES="${CFG#$HOME/}"; [ -f "$HOME/.claude/settings.json" ] && FILES="$FILES .claude/settings.json"
+# Jalur di dalam $HOME disimpan relatif; folder konfigurasi di luar $HOME disimpan utuh (-P), biar --restore balik ke tempat asalnya.
+set -- "${CFG#"$HOME"/}"; [ -f "$HOME/.claude/settings.json" ] && set -- "$@" .claude/settings.json
 # Herdr yang lagi jalan terus nulis file, jadi GNU tar bisa keluar dengan kode 1 ("file changed").
 # Itu masih backup yang valid; kode >1 berarti backup gagal beneran, jadi pemasangan dibatalin.
 TAROPT=""; tar --version 2>/dev/null | grep -q GNU && TAROPT="--warning=no-file-changed"
-rc=0; tar czf "$BK" $TAROPT --exclude='herdr-app.sock' -C "$HOME" $FILES || rc=$?
+rc=0; tar czPf "$BK" $TAROPT --exclude='herdr-app.sock' -C "$HOME" "$@" || rc=$?
 [ "$rc" -le 1 ] || { echo "Backup gagal (tar keluar $rc), pemasangan dibatalin." >&2; exit 1; }
 echo "Backup kondisi lama: $BK"
 
@@ -95,13 +96,19 @@ if [ -d "$HOME/.claude" ]; then
   python3 - <<'PY'
 import json, os
 p = os.path.expanduser("~/.claude/settings.json")
-d = json.load(open(p)) if os.path.exists(p) else {}
-if not d.get("statusLine"):
+try:
+    d = json.load(open(p)) if os.path.exists(p) else {}
+except ValueError:
+    d = None
+if not isinstance(d, dict):
+    print("~/.claude/settings.json gak kebaca sebagai objek JSON, gak diubah: statusLine dilewati. Benerin filenya, lalu jalanin install.sh lagi.")
+elif not d.get("statusLine"):
     d["statusLine"] = {"type": "command", "command": "sh " + os.path.expanduser("~/.claude/pixel-hq-statusline.sh")}
     json.dump(d, open(p, "w"), indent=2)
     print("statusLine dipasang")
 else:
-    print("statusLine sudah ada, gak diubah:", d["statusLine"].get("command"))
+    cur = d["statusLine"]
+    print("statusLine sudah ada, gak diubah:", cur.get("command") if isinstance(cur, dict) else cur)
 PY
   python3 "$CFG/mods/company-agents/claude-activity.py" install || true
 else

@@ -38,26 +38,27 @@ drop_task_cmd() {
 # backup kondisi sekarang (sama seperti install.sh: kode tar 1 = ada file yang berubah saat dibaca, masih valid)
 BK="$HOME/backups/herdr/sebelum-uninstall-pixelhq-$(date +%Y%m%d-%H%M%S).tar.gz"
 mkdir -p "$(dirname "$BK")"
-FILES="${CFG#$HOME/}"; [ -f "$HOME/.claude/settings.json" ] && FILES="$FILES .claude/settings.json"
+# (jalur di luar $HOME disimpan utuh lewat -P, sama seperti install.sh)
+set -- "${CFG#"$HOME"/}"; [ -f "$HOME/.claude/settings.json" ] && set -- "$@" .claude/settings.json
 TAROPT=""; tar --version 2>/dev/null | grep -q GNU && TAROPT="--warning=no-file-changed"
 
 if [ "$MODE" = "restore" ]; then
   LAST="$FROM"; [ -n "$LAST" ] || LAST=$(ls -1t "$HOME"/backups/herdr/sebelum-custom-pixelhq-*.tar.gz 2>/dev/null | head -n 1)
   [ -n "$LAST" ] || { echo "Gak ada backup dari install.sh di ~/backups/herdr/." >&2; exit 1; }
-  rc=0; tar czf "$BK" $TAROPT --exclude='herdr-app.sock' -C "$HOME" $FILES || rc=$?
+  rc=0; tar czPf "$BK" $TAROPT --exclude='herdr-app.sock' -C "$HOME" "$@" || rc=$?
   [ "$rc" -le 1 ] || { echo "Backup gagal (tar keluar $rc), dibatalin." >&2; exit 1; }
   echo "Backup kondisi sekarang: $BK"
   leave_layout
   # buang mod company-* dulu, biar mod yang gak ada di backup (mis. company-kanban) gak tertinggal
   for d in "$CFG"/mods/company-*; do [ -d "$d" ] && rm -rf "$d"; done
-  tar xzf "$LAST" -C "$HOME"
+  tar xzPf "$LAST" -C "$HOME"
   drop_task_cmd
   echo "Dipulihkan dari $LAST"
   echo "Restart Herdr biar semuanya kepake."
   exit 0
 fi
 
-rc=0; tar czf "$BK" $TAROPT --exclude='herdr-app.sock' -C "$HOME" $FILES || rc=$?
+rc=0; tar czPf "$BK" $TAROPT --exclude='herdr-app.sock' -C "$HOME" "$@" || rc=$?
 [ "$rc" -le 1 ] || { echo "Backup gagal (tar keluar $rc), dibatalin." >&2; exit 1; }
 echo "Backup kondisi sekarang: $BK"
 
@@ -65,11 +66,17 @@ echo "Backup kondisi sekarang: $BK"
 if [ -f "$HOME/.claude/settings.json" ]; then
   ACT="$CFG/mods/company-agents/claude-activity.py"
   [ -f "$ACT" ] || ACT="$(cd "$(dirname "$0")" && pwd)/mods/company-agents/claude-activity.py"
-  [ -f "$ACT" ] && python3 "$ACT" uninstall || echo "claude-activity.py gak ketemu: hook dilewati"
+  if [ -f "$ACT" ]; then python3 "$ACT" uninstall || echo "Hook Claude Code gak dicabut"; else echo "claude-activity.py gak ketemu: hook dilewati"; fi
   python3 - <<'PY'
 import json, os
 p = os.path.expanduser("~/.claude/settings.json")
-d = json.load(open(p))
+try:
+    d = json.load(open(p))
+except ValueError:
+    d = None
+if not isinstance(d, dict):
+    print("~/.claude/settings.json gak kebaca sebagai objek JSON, statusLine gak diubah")
+    raise SystemExit(0)
 cmd = (d.get("statusLine") or {}).get("command", "") if isinstance(d.get("statusLine"), dict) else str(d.get("statusLine") or "")
 if "pixel-hq" in cmd or "claude-statusline" in cmd:
     del d["statusLine"]

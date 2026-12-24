@@ -109,6 +109,23 @@ check "hotkey dicabut" 'js "$CFG/keys.json" "\"layout:pixel-hq\" not in d"'
 check "data dihapus (termasuk rekap dan template)" '[ ! -e "$CFG/pixel-hq-kanban-inbox.json" ] && [ ! -e "$F/.local/state/pixel-hq" ] && [ ! -e "$CFG/pixel-hq-kanban-history.json" ] && [ ! -e "$CFG/pixel-hq-kanban-templates.json" ]'
 check "pixel-hq-task dicopot" '[ ! -e "$F/.local/bin/pixel-hq-task" ]'
 
+echo "== HERDR_APP_HOME di luar home, dengan spasi"
+OUT=$(mktemp -d); LUAR="$OUT/her dr"; mkdir -p "$LUAR" "$F/home2"; printf 'asli' > "$LUAR/catatan.txt"; printf '{}' > "$LUAR/keys.json"
+trap 'rm -rf "$F" "$OUT"' EXIT
+run env HOME="$F/home2" HERDR_APP_HOME="$LUAR" sh "$ROOT/install.sh" > "$F/luar.log" 2>&1; rc=$?
+check "install.sh keluar 0" '[ $rc -eq 0 ] && [ -f "$LUAR/mods/company-kanban/main.js" ] || { cat "$F/luar.log"; false; }'
+printf 'berubah' > "$LUAR/catatan.txt"
+run env HOME="$F/home2" HERDR_APP_HOME="$LUAR" sh "$ROOT/uninstall.sh" --restore > "$F/luar2.log" 2>&1
+check "restore balik ke folder asalnya" '[ "$(cat "$LUAR/catatan.txt")" = asli ] || { cat "$F/luar2.log"; false; }'
+
+echo "== ~/.claude/settings.json rusak"
+H3="$F/home3"; mkdir -p "$H3/.claude" "$H3/.config/herdr-app"; printf '{"rusak":' > "$H3/.claude/settings.json"
+run env HOME="$H3" sh "$ROOT/install.sh" > "$F/rusak.log" 2>&1; rc=$?
+check "install.sh tetap selesai dan bilang apa yang dilewati" '[ $rc -eq 0 ] && grep -q "statusLine dilewati" "$F/rusak.log" && grep -q "not valid JSON" "$F/rusak.log" && ! grep -q Traceback "$F/rusak.log" || { cat "$F/rusak.log"; false; }'
+run env HOME="$H3" sh "$ROOT/uninstall.sh" > "$F/rusak2.log" 2>&1; rc=$?
+check "uninstall.sh tetap mencopot mod" '[ $rc -eq 0 ] && ! ls -d "$H3"/.config/herdr-app/mods/company-* >/dev/null 2>&1 || { cat "$F/rusak2.log"; false; }'
+check "settings.json rusak gak ditimpa" '[ "$(cat "$H3/.claude/settings.json")" = "{\"rusak\":" ]'
+
 echo
 if [ $fails -eq 0 ]; then echo "Semua lolos."; else echo "$fails gagal."; fi
 exit $fails

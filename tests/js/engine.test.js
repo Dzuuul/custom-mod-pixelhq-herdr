@@ -143,5 +143,53 @@ ok(JSON.stringify(newAgentArgv({})) === JSON.stringify(["claude"]), "argv bawaan
   ok(sends("vps/t7").length === 1 && sends("vps/t7")[0][2].endsWith("\n/home/u/.local/state/herdr-core/default/files/t7/k-1-ab.png"), "mesin lain: jalur di mesin itu yang ditulis");
 }
 
+// Tab baru bernama sama dengan tab lama yang masih kebuka: task harus nempel ke agent BARU, bukan yang lama
+{
+  reset();
+  const old = { address: "t1", pane: "p1", space: "s1", status: "idle", app: "claude-code", program: { name: "Claude Code" }, tab_name: "Bikin tes" };
+  M.agents = [old];
+  M.onExec = (cmd, args) => (args[0] === "rev-parse" && args[1] === "--show-toplevel" ? { code: 0, stdout: "/repo\n", stderr: "" } : { code: args[0] === "worktree" && args[1] === "add" ? 0 : 1, stdout: "", stderr: "" });
+  put([task({ worktree: true })]);
+  const e = new KanbanEngine();
+  await e.tick();
+  ok(M.runs.some((r) => r[0] === "tab.new"), "worktree: tab baru dibuka");
+  await e.tick();
+  ok(!board()[0].agent, "tab lama bernama sama gak dianggap agent barunya");
+  M.agents = [old, { ...old, address: "t2", pane: "p2", status: "working" }];
+  await e.tick();
+  ok(board()[0].agent === "t2", `nempel ke agent baru (kenyataannya ${board()[0].agent})`);
+}
+
+// Agent tab baru yang belum ditempel pemiliknya gak boleh direbut task lain di space yang sama
+{
+  reset();
+  M.agents = [{ address: "t2", pane: "p2", space: "s1", status: "idle", app: "claude-code", program: { name: "Claude Code" }, tab_name: "Punya B" }];
+  put([task({ priority: "tinggi" }), task({ id: "b", title: "Punya B", order: 2, sentAt: Date.now(), byTab: "Punya B" })]);
+  await new KanbanEngine().tick();
+  ok(sends("t2").length === 0, "task lain gak ngirim ke agent tab baru milik task B");
+  ok(board()[1].agent === "t2", "task B nempel ke agent-nya sendiri");
+}
+
+// Task gagal setelah model staf diganti: modelnya tetap dikembalikan
+{
+  reset();
+  M.agents = [{ address: "t1", pane: "p1", space: "s1", status: "idle", app: "claude-code", program: { name: "Claude Code" } }];
+  put([task({ model: "sonnet", agent: "t1", preIdx: 1, prevSaved: true, prevModel: "opus", tries: 99 })]);
+  M.onHc = (args) => { M.hcCode = args[1] === "t1" && !String(args[2]).startsWith("/model") ? 1 : 0; };
+  await new KanbanEngine().tick();
+  ok(Boolean(board()[0].failed), "gagal kirim = task gagal");
+  ok(sends("t1").some((c) => c[2] === "/model opus"), "model staf dikembalikan walau task gagal");
+}
+
+// Staf hilang setelah /model terkirim: staf penggantinya juga harus dapat /model
+{
+  reset();
+  M.agents = [{ address: "t3", pane: "p3", space: "s1", status: "idle", app: "claude-code", program: { name: "Claude Code" } }];
+  put([task({ model: "sonnet", agent: "t1", preIdx: 1, prevSaved: true, prevModel: "opus" })]);
+  await new KanbanEngine().tick();
+  ok(sends("t3")[0]?.[2] === "/model sonnet", `staf pengganti disetel modelnya dulu (kenyataannya ${sends("t3")[0]?.[2]})`);
+  ok(!board()[0].prevModel, "setelan staf lama gak dipakai buat staf baru");
+}
+
 print(`${passed} lolos, ${failed} gagal`);
 if (failed) imports.system.exit(1);

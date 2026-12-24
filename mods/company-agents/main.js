@@ -163,8 +163,8 @@ function vitalsBars(t, ctx, id, width) {
 // Reads the Antigravity transcript for a workspace: the last conversation the CLI logged for it, then the last
 // usage line with token counts. Pure file reads through the mod's own file API, so it behaves the same on every
 // platform (the former lsof-based path needed sh and Unix).
-const homeDir = () => process.env.HOME ?? process.env.USERPROFILE ?? "";
-const agyHome = () => process.env.AGY_HOME ?? `${homeDir()}/.gemini/antigravity-cli`;
+// (home() and not process.env: Herdr's runtime has no process.env)
+const agyHome = () => `${home()}/.gemini/antigravity-cli`;
 const progOf = (a) => {
   const fg = a?.foreground;
   const fgArgv = Array.isArray(fg?.argv) ? fg.argv.join(" ") : "";
@@ -1105,7 +1105,6 @@ export default class Agents extends View {
         if (/codex/.test(s)) codexTargets.add(x.address);
       }
       const next = new Map();
-      const cleanAddr = (addr) => (typeof addr === "string" && addr.includes("/") ? addr.split("/").pop() : addr);
       for (const addr of codexTargets) {
         try {
           const a = agents().find((x) => x.address === addr);
@@ -1113,11 +1112,8 @@ export default class Agents extends View {
           const spaceId = a?.space ?? t?.labels?.["herdr.space"];
           const sp = spaces().find((s) => s.id === spaceId || (spaceId && s.id.endsWith("/" + spaceId)));
           const machine = (typeof addr === "string" && addr.includes("/")) ? addr.split("/")[0] : (sp?.machine || undefined);
-          const targetAddr = cleanAddr(addr);
-          let info = JSON.parse((await hc(["get", addr, "--json"]).catch(() => ({ stdout: "{}" }))).stdout || "{}");
-          if ((!info?.foreground && !info?.cwd) && targetAddr !== addr) {
-            info = JSON.parse((await hc(["get", targetAddr, "--json"]).catch(() => ({ stdout: "{}" }))).stdout || "{}");
-          }
+          // Always the full address (`vps/t7`), here and below: a bare `t7` is a different terminal, on this computer.
+          const info = JSON.parse((await hc(["get", addr, "--json"]).catch(() => ({ stdout: "{}" }))).stdout || "{}");
           const pid = info?.foreground?.pid;
           const cwd = info?.foreground?.cwd || info?.cwd || (a?.pane ? paneBy.get(a.pane)?.cwd : null);
           const candidates = window()?.platform === "windows" && !machine ? ["python", "python3", "py"] : ["python3", "python"];
@@ -1127,20 +1123,14 @@ export default class Agents extends View {
             const ev = r.code === 0 && r.stdout ? JSON.parse(r.stdout.trim().split("\n").pop()) : null;
             if (ev && (ev.pct != null || ev.model || ev.quota != null)) {
               next.set(addr, { pct: ev.pct ?? null, model: ev.model ?? "codex", quota: ev.quota ?? null });
-              if (targetAddr !== addr) {
-                next.set(targetAddr, { pct: ev.pct ?? null, model: ev.model ?? "codex", quota: ev.quota ?? null });
-              }
-              for (const tgt of [addr, targetAddr]) {
-                if (!tgt) continue;
-                hc(["label", tgt,
-                  `agent.context=${ev.pct ?? ""}`,
-                  `codex.context=${ev.pct ?? ""}`,
-                  `agent.model=${ev.model ?? ""}`,
-                  `codex.model=${ev.model ?? ""}`,
-                  `agent.quota=${ev.quota ?? ""}`,
-                  `codex.quota=${ev.quota ?? ""}`,
-                ]).catch(() => null);
-              }
+              hc(["label", addr,
+                `agent.context=${ev.pct ?? ""}`,
+                `codex.context=${ev.pct ?? ""}`,
+                `agent.model=${ev.model ?? ""}`,
+                `codex.model=${ev.model ?? ""}`,
+                `agent.quota=${ev.quota ?? ""}`,
+                `codex.quota=${ev.quota ?? ""}`,
+              ]).catch(() => null);
             }
             break;
           }
@@ -1157,21 +1147,14 @@ export default class Agents extends View {
           const vitals = await agyTranscriptVitals(cwd, machine);
           if (!vitals && quota == null) continue;
           next.set(a.address, { pct: vitals?.pct ?? null, model: vitals?.model ?? "agy", quota });
-          const targetAddr = cleanAddr(a.address);
-          if (targetAddr !== a.address) {
-            next.set(targetAddr, { pct: vitals?.pct ?? null, model: vitals?.model ?? "agy", quota });
-          }
-          for (const tgt of [a.address, targetAddr]) {
-            if (!tgt) continue;
-            hc(["label", tgt,
-              `agent.context=${vitals?.pct ?? ""}`,
-              `agy.context=${vitals?.pct ?? ""}`,
-              `agent.model=${vitals?.model ?? ""}`,
-              `agy.model=${vitals?.model ?? ""}`,
-              `agent.quota=${quota ?? ""}`,
-              `agy.quota=${quota ?? ""}`,
-            ]).catch(() => null);
-          }
+          hc(["label", a.address,
+            `agent.context=${vitals?.pct ?? ""}`,
+            `agy.context=${vitals?.pct ?? ""}`,
+            `agent.model=${vitals?.model ?? ""}`,
+            `agy.model=${vitals?.model ?? ""}`,
+            `agent.quota=${quota ?? ""}`,
+            `agy.quota=${quota ?? ""}`,
+          ]).catch(() => null);
         } catch {
           continue;
         }
@@ -1506,8 +1489,7 @@ export default class Agents extends View {
     if (a.status === "working" || a.status === "blocked") { this.hint = { addr: a.address, text: a.status === "working" ? "lagi sibuk: tunggu dulu" : "jawab dulu dong", until: now + 3000 }; cx.notify(); return; }
     if (this.hint?.armed && this.hint.addr === a.address && now < this.hint.until) {
       this.hint = { addr: a.address, text: "compacting...", until: now + 8000 };
-      const targetAddr = typeof a.address === "string" && a.address.includes("/") ? a.address.split("/").pop() : a.address;
-      hc(["send", targetAddr, "/compact"]).catch(() => null);
+      hc(["send", a.address, "/compact"]).catch(() => null);
     } else this.hint = { addr: a.address, text: "klik tumpukan kertas sekali lagi buat /compact", armed: true, until: now + 6000 };
     cx.notify();
   }

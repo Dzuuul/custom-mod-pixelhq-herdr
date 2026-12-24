@@ -60,6 +60,8 @@ def setup(remove: bool) -> None:
             cfg = json.load(fh)
     except FileNotFoundError:
         cfg = {}
+    except ValueError:
+        sys.exit(f"{path} is not valid JSON; left untouched")
     if not isinstance(cfg, dict):
         sys.exit(f"{path} is not a JSON object; left untouched")
     if os.path.exists(path) and not os.path.exists(path + ".pixel-hq.bak"):

@@ -13,6 +13,6 @@ done
 rc=0
 for t in "$T"/*.test.js; do
   printf '%-20s ' "$(basename "$t")"
-  gjs -m "$t" "$ROOT/mods/company-kanban/main.js" || rc=1
+  gjs -m "$t" "$ROOT/mods/company-kanban/main.js" "$ROOT/mods/company-pane/main.js" || rc=1
 done
 exit $rc
