@@ -7,7 +7,8 @@
 // duplicate one in the editor to change it.
 //
 // A figure is one of:
-//   { "duck": "stab" | "angry" | "scowl" | "happy" | "content", "still"?: true }
+//   { "duck": "stab" | "angry" | "scowl" | "happy" | "content", "still"?: true }   the staff member's own character
+//       (cast.js), or the program's species with "cast": false in the file
 //   { "image": "pond-figures/frog.png", "motion"?: "bob" }   path from ~/.config/herdr-app
 //   { "text": ["🦆", "🐥"], "ms"?: 400, "motion"?: "hop" }    emoji or text, stepped natively
 // GIF and animated WebP play by themselves ("motion": "own" adds nothing on top);
@@ -79,7 +80,7 @@ export const OWN_DIR = "pond-figures";
 export const SHIPPED_DIR = "mods/company-agents/figures";
 export const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;
 
-const empty = () => ({ default: DEFAULT_SET, spaces: {}, sets: {} });
+const empty = () => ({ default: DEFAULT_SET, spaces: {}, sets: {}, cast: true });
 
 export function config() {
   const c = shared(KEY);
@@ -117,10 +118,11 @@ export function specFor(set, slot) {
 }
 
 // What an agent in this space and state looks like, `height` px tall.
-export function figureFor(spaceName, status, height, waited = 0, species = "crab", pace = 1) {
+// `name` (nama staf) = karakternya sendiri dari cast.js, kecuali KARAKTER dimatikan di dialog Figur kolam.
+export function figureFor(spaceName, status, height, waited = 0, species = "crab", pace = 1, name = null) {
   const c = config();
   const set = allSets(c)[setIdFor(spaceName, c)];
-  return figure(specFor(set, slotOf(status, waited)), height, species, pace);
+  return figure(specFor(set, slotOf(status, waited)), height, species, pace, c.cast === false ? null : name);
 }
 
 function moved(el, motion, h, x) {
@@ -137,9 +139,9 @@ function moved(el, motion, h, x) {
 }
 
 // Every figure takes the duck's box, so rows line up whatever set a space uses.
-export function figure(spec, height, species = "crab", pace = 1) {
+export function figure(spec, height, species = "crab", pace = 1, who = null) {
   const w = duckWidth(height);
-  if (spec?.duck) return duckMood(spec.duck, height, { still: Boolean(spec.still), species, pace });
+  if (spec?.duck) return duckMood(spec.duck, height, { still: Boolean(spec.still), species, pace, who, soon: true });
   const box = div().relative().flex_none().w(w).h(height);
   const x = Math.round(w * DUCK_CENTER - height / 2);
   if (spec?.image) {
@@ -165,6 +167,7 @@ function parse(text) {
     default: typeof json.default === "string" ? json.default : DEFAULT_SET,
     spaces: json.spaces && typeof json.spaces === "object" ? json.spaces : {},
     sets: json.sets && typeof json.sets === "object" ? json.sets : {},
+    cast: json.cast !== false,
   };
 }
 

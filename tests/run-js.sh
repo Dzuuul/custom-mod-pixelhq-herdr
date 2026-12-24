@@ -7,7 +7,7 @@ command -v gjs >/dev/null || { echo "gjs dibutuhin (apt install gjs)." >&2; exit
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 cp "$ROOT"/tests/js/*.js "$T/"
 # salinan mod dengan import "herdr" diganti ke mock.js
-for f in company-status/kanban.js company-status/kanban-git.js company-status/kanban-review.js company-status/state.js company-status/budget.js company-agents/updater.js company-agents/team.js company-agents/tools.js company-agents/desks.js company-pane/folder.js company-pane/tempel.js company-pane/clipimg.js; do
+for f in company-status/kanban.js company-status/kanban-git.js company-status/kanban-review.js company-status/state.js company-status/budget.js company-agents/updater.js company-agents/team.js company-agents/tools.js company-agents/desks.js company-agents/names.js company-agents/cast.js company-pane/folder.js company-pane/tempel.js company-pane/clipimg.js; do
   sed -e 's#from "herdr";#from "./mock.js";#' -e 's#import \* as fs from "fs/promises";#import { fsMock as fs } from "./mock.js";#' "$ROOT/mods/$f" > "$T/$(basename "$f")"
 done
 rc=0

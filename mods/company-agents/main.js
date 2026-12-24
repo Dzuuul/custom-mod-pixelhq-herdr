@@ -5,7 +5,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, settings, notify, openOverlay, closeOverlay, props, window, layout, appHome, home, exec, readTextFile, writeTextFile, nextCommand, hc, knownAgents, checking } from "herdr";
 import { figureFor, load } from "./figures.js";
-import { agentOf, speciesOf, duckWidth, duckMood, mood, DUCK_CENTER, IDLE_SNOOZE, IDLE_URGE } from "./duck.js";
+import { agentOf, speciesOf, duckWidth, duckMood, castWarm, mood, DUCK_CENTER, IDLE_SNOOZE, IDLE_URGE } from "./duck.js";
 import { scene, sceneLayout, yHorizon } from "./scene.js";
 import { Editor } from "./editor.js";
 import { checkPixelHqUpdate, executePixelHqUpdate } from "./updater.js";
@@ -17,6 +17,8 @@ import { contextAlerts } from "./tools.js";
 import { Panels, PANEL_SIZE, mergeProjects } from "./panels.js";
 import { planDesks, placeDesks, stepOut, rugGroups, RUG_LABEL } from "./desks.js";
 
+// Nama staf (acak atau pilihan sendiri) sebuah panel; karakternya ikut nama ini (cast.js).
+const staffName = (pane) => (shared("pixel-hq.names") ?? {})[pane]?.name ?? null;
 // The figure editor, as a dialog; `space` opens it on that space's pick.
 const openFigures = (space) => openOverlay({ mod: "company-agents", kind: "dialog", frame: "none", width: 860, height: 640, props: { figures: true, ...(space ? { space } : {}) } });
 
@@ -372,6 +374,7 @@ export default class Agents extends View {
     });
     reload(cx);
     cx.timer.every(4000, reload);
+    cx.timer.every(250, (cx) => { if (castWarm()) cx.notify(); }); // karakter staf yang baru
     // Names and roles set from a pane header (company-pane writes this file), shared for the desk labels.
     const namesFile = `${appHome()}/pixel-hq-names.json`;
     const loadNames = (cx) => cx.spawn(async (cx) => {
@@ -971,7 +974,7 @@ export default class Agents extends View {
                     run("pane.focus", { pane: a.pane });
                     closeOverlay(props()?.overlay);
                   })
-                  .child(div().flex_none().child(figureFor(a.space_name, "blocked", 34, at ? Math.max(0, now - at) : 0, speciesOf(progOf(a)))))
+                  .child(div().flex_none().child(figureFor(a.space_name, "blocked", 34, at ? Math.max(0, now - at) : 0, speciesOf(progOf(a)), 1, staffName(a.pane))))
                   .child(v_flex().flex_1().min_w(0).gap(1)
                     .child(div().truncate().font_family(mono).font_bold().text_size(11.5).text_color(t.foreground).child(name))
                     .child(div().truncate().font_family(mono).text_size(9.5).text_color(t.muted).child(sub)))
@@ -1033,15 +1036,15 @@ export default class Agents extends View {
   }
 
   // A figure that opens the figure editor on its space when right-clicked.
-  figure(space, status, height, waited, id, program) {
+  figure(space, status, height, waited, id, program, pane) {
     return div().id(id).on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openFigures(space); })
-      .child(figureFor(space, status, height, waited, speciesOf(program)));
+      .child(figureFor(space, status, height, waited, speciesOf(program), 1, staffName(pane)));
   }
 
   subRow(t, s, shown, compact, space) {
     const k = s.t;
     const st = kidStatus(k, this.listed);
-    const pic = this.figure(space, st, 27, this.waitOf(k.address, st, Date.now()), `fig-${k.address}`, progOf(k));
+    const pic = this.figure(space, st, 27, this.waitOf(k.address, st, Date.now()), `fig-${k.address}`, progOf(k), k.pane);
     const on = k.address === shown;
     return h_flex()
       .id(`sub-${k.address}`)
@@ -1355,7 +1358,7 @@ export default class Agents extends View {
                   .children(box("#313244", "#1e1e2e", "#11111b"))
                   .hover((st) => st.bg("#313244"))
                   .on_click(() => { run("agent.focus", { terminal: a.address }); closeOverlay(props().overlay); })
-                  .child(div().flex_none().child(figureFor(a.space_name, a.status, 34, 0, speciesOf(progOf(a)))))
+                  .child(div().flex_none().child(figureFor(a.space_name, a.status, 34, 0, speciesOf(progOf(a)), 1, staffName(a.pane))))
                   .child(v_flex().flex_1().min_w(0).gap(1)
                     .child(div().truncate().font_family(mono).font_bold().text_size(11.5).text_color(t.foreground).child([a.space_name, a.program?.name].filter(Boolean).join(" · ")))
                     .child(div().truncate().font_family(mono).text_size(9.5).text_color(t.muted).child(parts)))
@@ -1928,7 +1931,7 @@ export default class Agents extends View {
     }
 
     const row = (a, i, subs = []) => {
-      const pic = figureFor(a.space_name, a.status, 45, this.waitOf(a.address, a.status, now), speciesOf(progOf(a)));
+      const pic = figureFor(a.space_name, a.status, 45, this.waitOf(a.address, a.status, now), speciesOf(progOf(a)), 1, staffName(a.pane));
       const more = detail.get(a.address);
       // An agent on another machine (`vps/t7`) says which.
       const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
@@ -2175,7 +2178,7 @@ export default class Agents extends View {
           .left(away ? away.dx : 0).top(away ? away.dy : 0)
           // Glide out and back, but not while it is being dragged, so it follows the pointer exactly.
           .when(this.drag?.addr !== a.address, (el) => el.transition("left", 800).transition("top", 800))
-          .child(figureFor(a.space_name, isNudged ? "done" : a.status, PET, unseen, speciesOf(progOf(a)), pace)))
+          .child(figureFor(a.space_name, isNudged ? "done" : a.status, PET, unseen, speciesOf(progOf(a)), pace, staffName(a.pane))))
         // Shipped: pixel confetti rains over the desk until someone looks at it.
         .when(a.status === "done", (el) => el.children([["#f9e2af", 0.10, 900], ["#f38ba8", 0.22, 1300], ["#a6e3a1", 0.34, 1000], ["#89b4fa", 0.46, 1500], ["#cba6f7", 0.58, 1100], ["#fab387", 0.70, 1400], ["#94e2d5", 0.82, 950]]
           .map(([c, fx0, p], j) => div().absolute().left(petW * fx0).top(-kk(14)).w(4).h(4).bg(c).loop("top", { from: -kk(14) - (j % 3) * kk(4), to: PET * 0.55, period: p, easing: "linear" }))))
@@ -2443,7 +2446,7 @@ export default class Agents extends View {
                   .text_color(t.dim)
                   .hover((s) => s.text_color(t.foreground))
                   .on_click(() => openFigures(focused()?.space ? spaces().find((s) => s.id === focused().space)?.name : null))
-                  .tooltip("Figur kolam: tampilan agent, per space")
+                  .tooltip("Figur kolam: karakter staf dan tampilan agent per space")
                   .child(svg("mods/company-agents/duck-icon.svg").size(14)))
                 .child(
                   div()

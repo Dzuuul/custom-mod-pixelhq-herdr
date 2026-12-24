@@ -4,12 +4,13 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, spaces, closeOverlay, props, knownAgents, run, appHome } from "herdr";
-import { MOODS } from "./duck.js";
+import { theme, spaces, closeOverlay, props, knownAgents, run, appHome, shared, panes } from "herdr";
+import { MOODS, portrait, castWarm } from "./duck.js";
 import {
   SLOTS, MOTIONS, OWN_MOTION, SHIPPED, DEFAULT_SET, OWN_DIR, configPath, config, allSets, isShipped, setIdFor, specFor, figure,
   save, library, addPictures, openFolder,
 } from "./figures.js";
+import { GROUPS } from "./cast.js";
 import { PLAYS, svgToWebp } from "./animate.js";
 import { agentTaskArgv } from "./crew.js";
 
@@ -24,10 +25,13 @@ export class Editor {
   constructor(cx) {
     const p = props() ?? {};
     const c = config();
-    this.tab = p.space ? "spaces" : "sets";
+    this.tab = "cast";
     this.setId = setIdFor(p.space ?? null, c);
     this.slot = "working";
     this.openRow = p.space ?? null;
+    this.group = "tim";
+    this.page = 0;
+    cx.timer.every(60, (cx) => { if (castWarm()) cx.notify(); }); // karakter yang baru dipesan galeri
     this.pictures = null;
     this.error = null;
     this.nameInput = InputState.new({ placeholder: "Nama set" });
@@ -444,6 +448,34 @@ export class Editor {
       .children(gone.map((n, i) => row(n, `g${i}`, true)));
   }
 
+  // ---- Tab karakter -----------------------------------------------------------
+
+  // Saklar karakter per staf, dan galeri nama yang punya karakter sendiri: ganti nama staf = ganti karakter.
+  castTab(t, c) {
+    const on = c.cast !== false;
+    const names = shared("pixel-hq.names") ?? {};
+    const team = [...new Set(panes().filter((p) => p.program?.agent).map((p) => names[p.pane]?.name).filter(Boolean))];
+    const groups = [{ id: "tim", label: `Timmu (${team.length})`, names: team }, ...GROUPS];
+    const group = groups.find((g) => g.id === this.group) ?? groups[0];
+    const PAGE = 24, pages = Math.max(1, Math.ceil(group.names.length / PAGE)), page = Math.min(this.page, pages - 1); // batas waktu gambar Herdr
+    return v_flex().id("cast-body").flex_1().min_h(0).p(16).gap(12).overflow_y_scrollbar()
+      .child(h_flex().gap(8).items_center()
+        .child(this.chip(t, "cast-on", "Beda-beda, ikut nama staf", on, (cx) => this.setCast(cx, true)))
+        .child(this.chip(t, "cast-off", "Seragam, ikut program", !on, (cx) => this.setCast(cx, false))))
+      .child(div().text_size(12).text_color(t.muted)
+        .child("Ganti nama staf di header panelnya buat ganti karakter: namai dia \"Rusa\" dan dia jadi rusa. Nama lain jadi orang yang dirakit dari namanya. Warna kartu di dada dan logo laptopnya = programnya."))
+      .child(h_flex().gap(6).children(groups.map((g) => this.chip(t, `cast-${g.id}`, g.label, g.id === group.id, (cx) => { this.group = g.id; this.page = 0; cx.notify(); })))
+        .child(div().flex_1())
+        .children(pages < 2 ? [] : Array.from({ length: pages }, (_, i) => this.chip(t, `cast-page-${i}`, String(i + 1), i === page, (cx) => { this.page = i; cx.notify(); }))))
+      .when(!group.names.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("Belum ada agent yang jalan.")))
+      .child(h_flex().gap(8).flex_wrap().children(group.names.slice(page * PAGE, (page + 1) * PAGE).map((n) =>
+        v_flex().w(96).flex_none().p(6).gap(4).items_center().rounded(9).border(1).border_color(t.border).bg(t.background)
+          .child(div().h(52).flex_none().child(portrait(n, 52) ?? div()))
+          .child(div().w_full().text_center().truncate().text_size(11).text_color(t.muted).child(n)))));
+  }
+
+  setCast(cx, on) { this.commit(cx, (c) => { c.cast = on; }); }
+
   render(cx) {
     const t = theme();
     const c = config();
@@ -454,14 +486,15 @@ export class Editor {
     return v_flex().size_full().bg(t.popover).text_size(13).text_color(t.foreground)
       .child(h_flex().h(52).px(16).gap(10).flex_none().items_center().border_b(1).border_color(t.border)
         .child(v_flex().child(div().text_size(14).font_semibold().child("Figur kolam"))
-          .child(div().text_size(11).text_color(t.dim).child("Tampilan tiap status agent, per space")))
+          .child(div().text_size(11).text_color(t.dim).child("Karakter staf dan tampilan tiap status agent")))
         .child(div().flex_1())
+        .child(tab("cast", "Karakter"))
         .child(tab("sets", "Set"))
         .child(tab("spaces", "Space"))
         .child(div().id("close").ml(8).size(28).flex().items_center().justify_center().rounded(7).cursor_pointer()
           .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => closeOverlay(props().overlay)).child(svg(ICON("x")).size(14))))
-      .child(this.tab === "sets" ? this.setsTab(t, c) : this.spacesTab(t, c))
+      .child(this.tab === "cast" ? this.castTab(t, c) : this.tab === "sets" ? this.setsTab(t, c) : this.spacesTab(t, c))
       .child(h_flex().h(30).px(16).flex_none().items_center().border_t(1).border_color(t.border).text_size(11).text_color(this.error ? t.blocked : t.dim)
         .child(this.error ?? "Tersimpan otomatis ke ~/.config/herdr-app/pond-agents.json"));
   }

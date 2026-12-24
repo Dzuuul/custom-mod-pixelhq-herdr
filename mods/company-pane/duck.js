@@ -13,6 +13,7 @@
 // Everyone wears a company badge.
 
 import { div } from "gpui-kit";
+import { castOf, castSoon, castQueue } from "./cast.js";
 
 const BODY = "#D97757";   // Claude orange
 const SHADE = "#B5593B";  // claws and legs
@@ -25,6 +26,7 @@ const MUG = "#F4E9DC";
 const STEAM = "#FFFFFF";
 const BADGE = "#F4E9DC";
 const BADGE_TOP = "#8C4A33";
+const CARD = "#F7F4EC";
 
 // One species per agent program: Claude is the orange crab, Codex a blue terminal robot, OpenCode a penguin, Antigravity the rainbow arch,
 // Hermes the herald in a gold winged helmet, the rest sheep.
@@ -36,6 +38,9 @@ const SPECIES = {
   arch: { body: "#3186FF", shade: "#E8743B", eye: "#14131f", badge: "#F4E9DC", arch: true, legs: [70, 126], legW: 54 },
   sheep: { body: "#F1E7D3", shade: "#4A3B33", eye: "#FFFFFF", badge: "#E8744F", face: "#4A3B33" },
 };
+
+// Karakter per staf (cast.js) bentuknya ngikutin nama, jadi programnya dikasih tahu lewat warna kartu identitas dan logo laptop.
+const BRAND = { herald: "#E8B04A", crab: "#D97757", bot: "#5B6CF0", penguin: "#A9B4C8", arch: "#2FB58F", sheep: "#C58BE0" };
 
 const AGENTS = [
   { match: (k) => k.includes("hermes"), species: "herald", role: "Kepala Staf", roleEn: "Chief of Staff" },
@@ -132,6 +137,40 @@ function heraldHelmet(rect, motion, px, { cheer, typing, urging, fast = (ms) => 
   ];
 }
 
+// Karakter per staf: mata di tempat yang sama buat semua, putih matanya cuma buat muka yang gelap (atau waktu kaget).
+function castFace(look, kind) {
+  const both = (x, y, w, h, c) => [[x, y, w, h, c], [250 - x - w, y, w, h, c]];
+  const line = look.white ?? look.eye, urging = kind === "urge";
+  const mouth = (w, h) => (look.mouth ? [[125 - w / 2, 90, w, h, look.mouth]] : []);
+  if (kind === "cheer") return [...both(64, 60, 8, 14, line), ...both(88, 60, 8, 14, line), ...both(68, 53, 24, 8, line), ...mouth(30, 14)];
+  if (kind === "rest") return [...both(64, 66, 32, 7, line), ...mouth(16, 5)];
+  const k = look.big || urging ? 1.2 : 1, ball = look.white || urging;
+  const mid = (w, h, c) => both(80 - (w * k) / 2, 65 - (h * k) / 2, w * k, h * k, c);
+  return [
+    ...(ball ? [...mid(30, 26, look.white ?? "#ffffff"), ...mid(24, 34, look.white ?? "#ffffff"), ...mid(14, 20, look.eye)] : mid(18, 28, look.eye)),
+    ...[80, 170].map((x) => [x - 6, 65 - (ball ? 8 : 11), 7, 7, look.glint ?? "#ffffff"]),
+    ...(urging ? [[200, 28, 10, 14, "#89dceb"], [202, 22, 6, 6, "#89dceb"]] : []),
+    ...(kind === "wave" || urging ? mouth(14, 12) : mouth(22, 6)),
+  ];
+}
+// Kartu identitas di dada, warnanya = programnya.
+const castCard = (brand) => [[178, 118, 4, 14, "#2B2F45"], [160, 132, 40, 50, CARD], [160, 132, 40, 16, brand], [166, 154, 14, 14, brand], [184, 157, 10, 9, "#8B90A8"], [166, 173, 28, 4, "#8B90A8"]];
+// Dipanggil dari timer: membuat karakter yang dipesan castSoon. true = ada yang baru, gambar ulang.
+export const castWarm = () => castQueue(12);
+
+// Potret diam satu karakter, tanpa alat meja: buat galeri yang isinya puluhan. null = belum dibuat (castWarm).
+export function portrait(name, height) {
+  const look = castSoon(name);
+  if (!look) return null;
+  const px = (v) => (v * height) / HEIGHT;
+  const rect = (x, y, w, h, c) => div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).bg(c);
+  return div().relative().flex_none().w(px(250)).h(height)
+    .child(rect(70, 195, 30, 45, look.leg)).child(rect(150, 195, 30, 45, look.leg))
+    .when(Boolean(look.skirt), (el) => el.child(rect(52, 198, 146, 30, look.skirt)).child(rect(52, 220, 146, 4, "#C99A52")))
+    .children([...look.art, ...castFace(look, "open")].map((a) => rect(...a)))
+    .child(rect(15, 122, 25, 40, look.arm)).child(rect(210, 122, 25, 40, look.arm));
+}
+
 const ROOM = 118; // desk props reach left of the body group
 const WIDTH = ROOM + 250;
 const HEIGHT = 240;
@@ -173,9 +212,13 @@ export function duck(status, height, waited = 0) {
 
 // One mood; `still` draws it without any motion.
 // `pace` (1 to 2) speeds the typing up when more is going on at the desk (sub-agents, shell jobs).
-export function duckMood(m, height, { still = false, species = "crab", pace = 1 } = {}) {
+// `who` (a staff name) draws that person's own character from cast.js instead of the program's species; with `soon`, one that
+// isn't made yet shows as the species until castWarm() has made it.
+export function duckMood(m, height, { still = false, species = "crab", pace = 1, who = null, soon = false } = {}) {
+  const look = soon ? castSoon(who) : castOf(who);
   const fast = (ms) => Math.round(ms / Math.max(1, Math.min(2, pace)));
-  const sp = SPECIES[species] ?? SPECIES.crab;
+  const sp = look ? { ...look, legs: [70, 150], legW: 30 } : SPECIES[species] ?? SPECIES.crab;
+  const brand = BRAND[species] ?? BRAND.crab;
   const BODY = sp.body, SHADE = sp.shade, EYE = sp.eye, BADGE = sp.badge;
   const s = height / HEIGHT;
   const motion = (el, prop, policy) => (still ? el : el.loop(prop, policy));
@@ -221,43 +264,47 @@ export function duckMood(m, height, { still = false, species = "crab", pace = 1 
           : [rect(86, 68, 20, 28, EYE), rect(146, 68, 20, 28, EYE), rect(89, 71, 8, 8, WH), rect(149, 71, 8, 8, WH), rect(99, 87, 4, 4, "#ffffffaa"), rect(159, 87, 4, 4, "#ffffffaa")]),
     rect(114, 100, 22, 7, "#F5A623"), rect(118, 107, 14, 6, "#E0861C"), rect(62, 102, 18, 8, "#F49AA8"), rect(170, 102, 18, 8, "#F49AA8"),
   ];
-  const eyes2 = sp.arch
+  const eyes2 = look ? [] : sp.arch
     ? [...archFace, rect(116, 104, 22, 8, "#ef6a7e"), rect(170, 104, 22, 8, "#ef6a7e")]
     : sp.round
       ? roundFace
       : eyes;
 
   // Claws. Typing: they alternate. Waving: the right one waves up. Cheering: both flap high.
-  const [LX, RX, CW] = sp.arch ? [26, 194, 30] : sp.round ? [16, 208, 26] : [0, 225, 25];
-  let leftClaw = rect(LX, 122, CW, 40, SHADE);
-  let rightClaw = rect(RX, 122, CW, 40, SHADE);
+  const [LX, RX, CW] = look ? [15, 210, 25] : sp.arch ? [26, 194, 30] : sp.round ? [16, 208, 26] : [0, 225, 25];
+  // Karakter per staf punya lengan (warna baju) dengan tangan di ujungnya: di bawah, atau di atas waktu diangkat.
+  const claw = (x, y, h, raised) => (look
+    ? rect(x, y, CW, h, look.arm).child(div().absolute().left(0).top(px(raised ? 0 : h - 15)).w(px(CW)).h(px(15)).bg(look.hand))
+    : rect(x, y, CW, h, SHADE));
+  let leftClaw = claw(LX, 122, 40);
+  let rightClaw = claw(RX, 122, 40);
   if (typing) {
-    leftClaw = motion(rect(LX, 122, CW, 40, SHADE), "top", { from: px(122), to: px(110), period: fast(240), easing: "ease-in-out" });
-    rightClaw = motion(rect(RX, 122, CW, 40, SHADE), "top", { from: px(110), to: px(122), period: fast(240), easing: "ease-in-out" });
+    leftClaw = motion(claw(LX, 122, 40), "top", { from: px(122), to: px(110), period: fast(240), easing: "ease-in-out" });
+    rightClaw = motion(claw(RX, 122, 40), "top", { from: px(110), to: px(122), period: fast(240), easing: "ease-in-out" });
   } else if (waving) {
-    rightClaw = motion(rect(RX, 55, CW, 85, SHADE), "top", { from: px(48), to: px(66), period: urgent ? 260 : 480, easing: "ease-in-out" });
+    rightClaw = motion(claw(RX, 55, 85, true), "top", { from: px(48), to: px(66), period: urgent ? 260 : 480, easing: "ease-in-out" });
   } else if (cheer) {
-    leftClaw = motion(rect(LX, 60, CW, 80, SHADE), "top", { from: px(50), to: px(70), period: 300, easing: "ease-in-out" });
-    rightClaw = motion(rect(RX, 60, CW, 80, SHADE), "top", { from: px(70), to: px(50), period: 300, easing: "ease-in-out" });
+    leftClaw = motion(claw(LX, 60, 80, true), "top", { from: px(50), to: px(70), period: 300, easing: "ease-in-out" });
+    rightClaw = motion(claw(RX, 60, 80, true), "top", { from: px(70), to: px(50), period: 300, easing: "ease-in-out" });
   } else if (urging) {
-    leftClaw = motion(rect(LX, 120, CW, 40, SHADE), "top", { from: px(120), to: px(112), period: 180, easing: "ease-in-out" });
-    rightClaw = motion(rect(RX, 112, CW, 40, SHADE), "top", { from: px(112), to: px(120), period: 180, easing: "ease-in-out" });
+    leftClaw = motion(claw(LX, 120, 40), "top", { from: px(120), to: px(112), period: 180, easing: "ease-in-out" });
+    rightClaw = motion(claw(RX, 112, 40), "top", { from: px(112), to: px(120), period: 180, easing: "ease-in-out" });
   }
 
   // Desk props in the room on the left.
   let props = null;
   if (typing) {
     // Sitting behind a MacBook: we see the silver lid with its glowing apple, the screen's light on the face.
-    const SILVER = "#c9ced6", EDGE = "#a7adb8", DECK = "#aeb4c0";
+    const SILVER = "#c9ced6", EDGE = "#a7adb8", DECK = "#aeb4c0", logo = look ? brand : "#ffffff";
     const glow = motion(rect(40, 56, 170, 44, "#8fd0ff"), "opacity", { from: 0.06, to: 0.2, period: fast(900), easing: "ease-in-out" });
-    // The lid shows the maker's logo: the white apple, or for Antigravity its rainbow arch.
+    // The lid shows the maker's logo: the apple (white, or the program's colour under a staff character), or Antigravity's arch.
     const lid = sp.arch
       ? div().absolute().left(0).top(0).w(1).h(1)
         .child(rect(120, 130, 12, 4, "#FC413D")).child(rect(116, 134, 20, 4, "#F5A83A")).child(rect(112, 138, 28, 4, "#9BCB4E"))
         .child(rect(110, 142, 10, 12, "#3186FF")).child(rect(132, 142, 10, 12, "#3186FF")).child(rect(114, 142, 24, 4, "#3186FF"))
       : div().absolute().left(0).top(0).w(1).h(1)
-        .child(rect(126, 128, 6, 4, "#ffffff")).child(rect(114, 134, 24, 4, "#ffffff")).child(rect(110, 138, 32, 12, "#ffffff"))
-        .child(rect(114, 150, 24, 6, "#ffffff")).child(rect(138, 138, 6, 6, SILVER));
+        .child(rect(126, 128, 6, 4, logo)).child(rect(114, 134, 24, 4, logo)).child(rect(110, 138, 32, 12, logo))
+        .child(rect(114, 150, 24, 6, logo)).child(rect(138, 138, 6, 6, SILVER));
     const apple = motion(lid, "opacity", { from: 0.55, to: 1, period: 1400, easing: "ease-in-out" });
     props = div().absolute().left(0).top(0).w(px(1)).h(px(1))
       .child(glow)
@@ -332,10 +379,23 @@ export function duckMood(m, height, { still = false, species = "crab", pace = 1 
   }
 
   // The body group: everything but the legs. It bobs, or hops when cheering.
+  // Kunang-kunang menyala di perutnya, capung mengepakkan sayap di belakang badannya.
+  const wings = () => {
+    const pair = (y, w, h, period) => [rect(70 - w, y, w, h, "#CDEFFF"), rect(180, y, w, h, "#CDEFFF")]
+      .map((el) => motion(el, "opacity", { from: 0.35, to: 0.85, period, easing: "ease-in-out" }));
+    return [...pair(92, 70, 20, 220), ...pair(116, 58, 16, 260)];
+  };
+  const glow = () => [rect(85, 132, 80, 62, "#FFF08A"), rect(66, 0, 20, 12, "#FFF08A"), rect(164, 0, 20, 12, "#FFF08A")]
+    .map((el) => motion(el, "opacity", { from: 0.45, to: 1, period: 1300, easing: "ease-in-out" }));
+  const plain = !look && !sp.bot && !sp.arch && !sp.round;
   let group = div().absolute().left(px(ROOM)).top(0).w(px(250)).h(px(207))
-    .child(leftClaw)
-    .child(rightClaw)
-    .when(!sp.bot && !sp.arch && !sp.round, (el) => el.child(rect(25, 0, 200, 200, BODY)))
+    .when(!look, (el) => el.child(leftClaw).child(rightClaw))
+    .when(Boolean(look), (el) => el
+      .children(look.fx === "sayap" ? wings() : [])
+      .children([...(typing ? look.desk : look.art), ...castFace(look, cheer ? "cheer" : urging ? "urge" : rest ? "rest" : waving ? "wave" : "open"),
+        ...(typing ? [] : castCard(brand))].map((a) => rect(...a))) // kartunya ketutup laptop waktu ngetik
+      .children(look.fx === "nyala" ? glow() : []))
+    .when(plain, (el) => el.child(rect(25, 0, 200, 200, BODY)))
     .when(Boolean(sp.arch), (el) => el.children(ARCH.map(([x, y, w, h, c]) => rect(x, y, w, h, c))))
     .when(Boolean(sp.round), (el) => el.children(PENGUIN.map(([x, y, w, h, c]) => rect(x, y, w, h, c))))
     .when(Boolean(sp.bot), (el) => el
@@ -350,7 +410,8 @@ export function duckMood(m, height, { still = false, species = "crab", pace = 1 
     .when(Boolean(sp.wings), (el) => el.children(heraldHelmet(rect, motion, px, { cheer, typing, urging, fast })))
     .children(eyes2)
     // company badge on a lanyard, hanging at the right side of the chest
-    .when(!sp.bot && !sp.arch && !sp.round, (el) => el.child(rect(181, 82, 6, 38, BADGE_TOP)).child(rect(163, 120, 42, 56, BADGE)).child(rect(163, 120, 42, 12, BADGE_TOP)).child(rect(174, 140, 20, 16, SHADE)).child(rect(170, 162, 28, 6, SHADE)))
+    .when(plain, (el) => el.child(rect(181, 82, 6, 38, BADGE_TOP)).child(rect(163, 120, 42, 56, BADGE)).child(rect(163, 120, 42, 12, BADGE_TOP)).child(rect(174, 140, 20, 16, SHADE)).child(rect(170, 162, 28, 6, SHADE)))
+    .when(Boolean(look), (el) => el.child(leftClaw).child(rightClaw))
     .when(Boolean(props), (el) => el.child(props));
   group = cheer
     ? motion(group, "top", { from: 0, to: px(-18), period: 300, easing: "ease-in-out" })
@@ -360,11 +421,13 @@ export function duckMood(m, height, { still = false, species = "crab", pace = 1 
         ? motion(group, "top", { from: 0, to: px(8), period: 1800, easing: "ease-in-out" })
         : motion(group, "top", { from: 0, to: px(typing ? 3 : 7), ...(typing ? { period: fast(480), easing: "ease-in-out" } : BOB) });
 
-  // Four little legs.
+  // Four little legs (two for a staff character).
   let legs = sp.round
     ? PENGUIN_FEET.map(([x, y, w, h, c], i) => (cheer ? motion(rect(ROOM + x, y, w, h, c), "top", { from: px(i % 2 ? y - 8 : y), to: px(i % 2 ? y : y - 8), period: 600, easing: "ease-in-out" }) : rect(ROOM + x, y, w, h, c)))
-    : (sp.legs ?? [45, 90, 145, 190]).map((x) => rect(ROOM + x, 200, sp.legW ?? 22, 40, SHADE));
+    : (sp.legs ?? [45, 90, 145, 190]).map((x) => rect(ROOM + x, 200, sp.legW ?? 22, 40, look ? look.leg : SHADE));
   if (cheer && !sp.round) legs = legs.map((l, i) => motion(l, "top", { from: px(i % 2 ? 194 : 200), to: px(i % 2 ? 200 : 194), period: 600, easing: "ease-in-out" }));
+  // Sarung: satu kain lebar di atas kedua kaki, dengan pinggiran batik.
+  if (look?.skirt) legs = [...legs, rect(ROOM + 52, 198, 146, 30, look.skirt), rect(ROOM + 52, 220, 146, 4, "#C99A52")];
   const whole = div().absolute().left(0).top(0).w(px(WIDTH)).h(px(HEIGHT)).children(legs).child(group);
 
   return div().relative().flex_none().w(px(WIDTH)).h(px(HEIGHT)).child(whole);

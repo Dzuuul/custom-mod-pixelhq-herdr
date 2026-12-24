@@ -8,7 +8,7 @@ export const NAMES = [
   "Budi", "Siti", "Agus", "Dewi", "Rina", "Joko", "Wati", "Eko", "Sari", "Tono", "Lina", "Dimas", "Putri", "Bayu", "Citra",
   "Fajar", "Mega", "Rizki", "Nadia", "Hendra", "Yuni", "Andi", "Maya", "Rudi", "Intan", "Galih", "Tika", "Wawan", "Bagas", "Ayu",
   "Danu", "Sinta", "Gilang", "Lestari", "Ucok", "Made", "Wayan", "Tiara", "Rama", "Nina", "Aldi", "Vina", "Kiki", "Reza", "Dian",
-  "Farhan", "Salsa", "Yoga", "Mira", "Teguh",
+  "Farhan", "Salsa", "Yoga", "Mira", "Teguh", "Daus",
   // binatang
   "Kancil", "Komodo", "Harimau", "Elang", "Badak", "Bekantan", "Musang", "Tapir", "Jalak", "Murai", "Kakaktua", "Penyu",
   "Gajah", "Banteng", "Rusa", "Luwak", "Bunglon", "Cenderawasih", "Trenggiling", "Rangkong", "Pesut", "Anoa", "Lutung",

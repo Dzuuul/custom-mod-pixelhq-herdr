@@ -282,12 +282,14 @@ export default class CompanyPane extends View {
     const species = agentOf(p.program?.key)?.species ?? null;
     const bottom = paneFrame(layout())?.header?.position === "bottom";
     const H = 30;
+    const custom = (shared("pixel-hq.names") ?? {})[pane] ?? {};
+    // karakter staf dari namanya (cast.js), kecuali dimatikan di dialog Figur kolam (company-agents)
+    const who = shared("pond-agents.figures")?.cast === false ? null : custom.name;
     const avatar = species
-      ? div().flex_none().w(duckWidth(H)).h(H).child(duckMood(mood(st ?? "idle"), H, { species }))
+      ? div().flex_none().w(duckWidth(H)).h(H).child(duckMood(mood(st ?? "idle"), H, { species, who }))
       : div().flex_none().size(24).relative().flex().items_center().justify_center()
           .children(box(t.raised, t.chrome, t.surface))
           .font_family(MONO).font_bold().text_size(11).text_color(t.muted).child(">_");
-    const custom = (shared("pixel-hq.names") ?? {})[pane] ?? {};
     const title = custom.name ?? ((((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name) || "shell");
     const chip = (text, color, iconEl) => h_flex().flex_none().gap(5).px(7).h(20).items_center().relative()
       .children(notch(color + "22", [0, 0, 0, 0]))
