@@ -18,7 +18,7 @@ export const M = {
 };
 export const reset = () => {
   M.files.clear(); M.agents = []; M.labels = {}; M.calls = []; M.runs = []; M.notes = []; M.onHc = null; M.hcCode = 0;
-  M.screens = {}; M.shared = {}; M.onExec = null; M.windowActive = false; M.execs = []; M.hcOut = null;
+  M.screens = {}; M.shared = {}; M.onExec = null; M.windowActive = false; M.execs = []; M.hcOut = null; M.known = [];
   M.spaces = [{ id: "s1", name: "S1", active: true, tabs: [{ id: "tab1" }] }, { id: "s2", name: "Api", active: false, tabs: [{ id: "tab2" }] }];
   M.panes = [{ pane: "p9", terminal: "t9", tab: "tab2" }];
 };
@@ -30,6 +30,8 @@ export const shared = (k) => M.shared[k];
 export const setShared = (k, v) => { M.shared[k] = v; return null; };
 export const appHome = () => "/cfg";
 export const home = () => "/home";
+M.known = []; // knownAgents()
+export const knownAgents = async () => M.known;
 export async function hc(args) {
   M.calls.push(args); if (M.onHc) M.onHc(args);
   const out = M.hcOut?.(args);

@@ -6,6 +6,7 @@
   pixel-hq-task -s api -m sonnet -e high -p tinggi --batas 30 --hentikan "Judul"
   git diff | pixel-hq-task -k -d - "Review perubahan ini"    detail dibaca dari stdin
   pixel-hq-task -k --cek "npm test" --biaya 2 --worktree "Judul"   cek setelah kelar, batas biaya, worktree sendiri
+  pixel-hq-task -k --review --agent codex "Judul"  direview Claude kedua setelah kelar, dikerjain Codex
   pixel-hq-task --jam 09:00 --ulang kerja "Cek dependensi"   jadwal tiap hari kerja jam 09:00
 
 Space: --space NAMA. Kalau gak diisi: space terminal Herdr tempat perintah ini jalan, kalau bukan di Herdr: space
@@ -69,6 +70,8 @@ def main(argv=None) -> int:
                     help="dijalankan di folder agent setelah dia berhenti, mis. 'npm test'; gagal = agent disuruh benerin (sampai 3x)")
     ap.add_argument("--biaya", type=float, metavar="USD", help="batas biaya task dalam dolar, mis. 1.5")
     ap.add_argument("-w", "--worktree", action="store_true", help="dikerjain agent baru di git worktree dan branch sendiri")
+    ap.add_argument("-r", "--review", action="store_true", help="setelah kelar, Claude kedua mencari bug di perubahannya")
+    ap.add_argument("-a", "--agent", default="", metavar="NAMA", help="agent yang ngerjain: claude, codex, opencode, gemini, antigravity, ...")
     ap.add_argument("--jam", metavar="HH:MM", help="jam mulai: task nunggu di Antrean sampai jam itu")
     ap.add_argument("--ulang", choices=["harian", "kerja"], help="jadikan jadwal: tiap hari, atau hari kerja (Sen-Jum), di --jam")
     a = ap.parse_args(argv)
@@ -91,6 +94,8 @@ def main(argv=None) -> int:
         jam = "%02d:%s" % (int(m.group(1)), m.group(2))
     if a.ulang and not jam:
         ap.error("--ulang butuh --jam")
+    if a.agent and not re.fullmatch(r"[a-z0-9_-]{1,40}", a.agent):
+        ap.error("--agent pakai nama pendeknya, mis. codex")
     if jam and a.kerjakan:
         ap.error("--kerjakan gak bisa bareng --jam (task berjadwal nunggu di Antrean sampai jamnya)")
 
@@ -123,6 +128,10 @@ def main(argv=None) -> int:
         entry["check"] = a.cek.strip()[:500]
     if a.worktree:
         entry["worktree"] = True
+    if a.review:
+        entry["review"] = True
+    if a.agent:
+        entry["app"] = a.agent
     if jam:
         entry["atTime"] = jam
         if a.ulang:

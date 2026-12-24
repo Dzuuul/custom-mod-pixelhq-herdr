@@ -185,11 +185,11 @@ try {
   $r = Invoke-Tool $shim @('-Model', 'gpt', 'x')
   Check 'model salah ditolak (exit 2)' ($r.code -eq 2) $r
   # pilihan 2.8: cek, batas biaya, worktree, jadwal
-  $r = Invoke-Tool $shim @('-Cek', 'npm test', '-Biaya', '1.5', '-Hentikan', '-Worktree', '-Jam', '7:30', '-Ulang', 'kerja', 'Keempat')
+  $r = Invoke-Tool $shim @('-Cek', 'npm test', '-Biaya', '1.5', '-Hentikan', '-Worktree', '-Review', '-Agent', 'codex', '-Jam', '7:30', '-Ulang', 'kerja', 'Keempat')
   $raw = [System.IO.File]::ReadAllText($inbox, $utf8)
   $list = @(ConvertFrom-Json -InputObject $raw | ForEach-Object { $_ })
   $last = $list[$list.Count - 1]
-  Check 'pixel-hq-task -Cek -Biaya -Hentikan -Worktree -Jam -Ulang' ($r.code -eq 0 -and $last.title -eq 'Keempat' -and $last.check -eq 'npm test' -and $last.costMax -eq 1.5 -and $last.limitStop -eq $true -and $last.worktree -eq $true -and $last.atTime -eq '07:30' -and $last.repeat -eq 'kerja' -and $last.column -eq 'todo') "$($r.out)`n$($r.err)`n$raw"
+  Check 'pixel-hq-task -Cek -Biaya -Hentikan -Worktree -Review -Agent -Jam -Ulang' ($last.review -eq $true -and $last.app -eq 'codex' -and $r.code -eq 0 -and $last.title -eq 'Keempat' -and $last.check -eq 'npm test' -and $last.costMax -eq 1.5 -and $last.limitStop -eq $true -and $last.worktree -eq $true -and $last.atTime -eq '07:30' -and $last.repeat -eq 'kerja' -and $last.column -eq 'todo') "$($r.out)`n$($r.err)`n$raw"
   $r = Invoke-Tool $shim @('-Kerjakan', '-Jam', '09:00', 'x')
   Check '-Kerjakan bareng -Jam ditolak (exit 2)' ($r.code -eq 2) $r
   $r = Invoke-Tool $shim @('-Hentikan', 'x')

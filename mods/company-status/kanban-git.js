@@ -1,0 +1,116 @@
+// Bagian git mesin kanban: titik awal diff, worktree per task, dan GABUNG (hasil worktree masuk ke branch asalnya).
+import { exec, window } from "herdr";
+
+// Pilihan exec tanpa kunci kosong (on: null = komputer ini, cwd: null = folder home).
+export const opts = (o) => { const x = {}; for (const [k, v] of Object.entries(o)) if (v != null && v !== "") x[k] = v; return x; };
+
+// Git: posisi repo waktu task dikirim (buat diff di kartu), dan worktree sendiri buat task yang memintanya.
+// Folder agent di WSL (Herdr-nya di Windows): git-nya juga yang di WSL.
+const runGit = (cwd, args, on, timeout = 15000) => {
+  const wsl = !on && String(cwd ?? "").startsWith("/") && window()?.platform === "windows";
+  return (wsl ? exec("wsl.exe", ["--cd", cwd, "-e", "git", ...args], { timeout }) : exec("git", args, opts({ cwd, on, timeout })))
+    .catch((e) => ({ code: -1, stdout: "", stderr: String(e?.message ?? e) }));
+};
+const git = (cwd, args, on, timeout) => runGit(cwd, args, on, timeout).then((r) => (r.code === 0 ? r.stdout : null));
+const countLines = (s) => String(s ?? "").split("\n").filter(Boolean).length;
+export const slugOf = (s) => String(s ?? "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
+  .replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 32).replace(/-+$/, "") || "task";
+// Worktree buat task: <repo>/../.worktrees/<repo>-kanban-<judul>-<id>, branch kanban/<judul>-<id> dari HEAD repo
+// (sama dengan worktree crew di company-agents/crew.js). Diulang = worktree yang sama dipakai lagi.
+export async function makeWorktree(repoCwd, t, on) {
+  const top = (await git(repoCwd, ["rev-parse", "--show-toplevel"], on))?.trim();
+  if (!top) throw new Error("folder space ini bukan repo git");
+  const branch = t.wtBranch ?? `kanban/${slugOf(t.title)}-${String(t.id).slice(-4)}`;
+  const cut = top.lastIndexOf("/");
+  const path = t.wtPath ?? `${top.slice(0, cut)}/.worktrees/${top.slice(cut + 1)}-${branch.replace(/\//g, "-")}`;
+  const listed = (await git(top, ["worktree", "list", "--porcelain"], on)) ?? "";
+  if (listed.split("\n").includes(`worktree ${path}`)) return { path, branch, reused: true };
+  const base = (await git(top, ["symbolic-ref", "--short", "-q", "HEAD"], on))?.trim() || null; // tujuan GABUNG nanti
+  const exists = (await git(top, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], on)) !== null;
+  const r = await runGit(top, exists ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path], on, 60000);
+  if (r.code !== 0) throw new Error((r.stderr || "git worktree add gagal").trim().split("\n").pop());
+  return { path, branch, repo: top, base, reused: false };
+}
+// Titik awal diff: `git stash create` memotret perubahan yang belum di-commit jadi commit tanpa menyentuh apa pun
+// (gak ada ref, working tree, atau index yang berubah), jadi diff nanti cuma berisi kerjaan task ini.
+export async function gitStart(cwd, on) {
+  if (!cwd) return null;
+  const top = (await git(cwd, ["rev-parse", "--show-toplevel"], on))?.trim();
+  if (!top) return null;
+  const head = (await git(top, ["rev-parse", "HEAD"], on))?.trim();
+  if (!head) return null; // repo tanpa commit
+  const snap = (await git(top, ["stash", "create"], on))?.trim();
+  return { top, base: snap || head, untracked: countLines(await git(top, ["ls-files", "--others", "--exclude-standard"], on)) };
+}
+export async function gitDiff(g, on) {
+  if (!g?.top || !g.base) return null;
+  const stat = await git(g.top, ["diff", "--shortstat", g.base, ...(g.tip ? [g.tip] : [])], on);
+  if (stat == null) return null;
+  const n = (re) => Number((re.exec(stat) ?? [])[1] ?? 0);
+  const fresh = g.tip ? 0 : Math.max(0, countLines(await git(g.top, ["ls-files", "--others", "--exclude-standard"], on)) - (g.untracked ?? 0));
+  return { files: n(/(\d+) files? changed/), add: n(/(\d+) insertions?/), del: n(/(\d+) deletions?/), fresh };
+}
+
+// GABUNG: hasil worktree task masuk ke branch asalnya di repo utama. Repo utama cuma disentuh kalau pasti gak bentrok:
+// digabung percobaan dulu di worktree (lalu dibatalin). Yang dikembalikan salah satu dari:
+//   { ok, repo, into, before, after }   kegabung (before = after: memang gak ada perubahan)
+//   { conflict: [file], into }          bentrok, gak ada yang berubah
+//   { error }                           gak bisa digabung, dengan alasannya
+const why = (r, bawaan) => {
+  const lines = String(r.stderr || r.stdout || "").split("\n").map((l) => l.trim()).filter(Boolean);
+  return (lines.find((l) => /^(error|fatal):/i.test(l)) ?? lines.pop() ?? bawaan).slice(0, 160);
+};
+export async function mergeWorktree(t, on) {
+  const path = t.wtPath, branch = t.wtBranch;
+  const merging = async (dir) => (await git(dir, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], on)) !== null;
+  const listed = await git(path, ["worktree", "list", "--porcelain"], on);
+  if (!listed) return { error: "folder worktree-nya udah gak ada" };
+  const repo = t.wtRepo ?? /^worktree (.+)$/m.exec(listed)?.[1]?.trim();
+  const here = (await git(path, ["symbolic-ref", "--short", "-q", "HEAD"], on))?.trim();
+  if (here !== branch) return { error: `worktree-nya lagi di ${here ? `branch ${here}` : "luar branch"}, bukan ${branch}` };
+  const into = (await git(repo, ["symbolic-ref", "--short", "-q", "HEAD"], on))?.trim();
+  if (!into) return { error: "repo utamanya lagi gak di branch mana pun" };
+  if (t.wtBase && into !== t.wtBase) return { error: `repo utamanya lagi di branch ${into}, padahal task ini dari ${t.wtBase}. Pindah ke ${t.wtBase} dulu` };
+  if (await merging(repo)) return { error: "ada merge yang belum selesai di repo utama" };
+  if (await merging(path)) return { error: "ada merge yang belum selesai di worktree" };
+
+  // agent gak selalu commit sendiri: sisa perubahannya di-commit di branch task itu
+  const dirty = await git(path, ["status", "--porcelain"], on);
+  if (dirty == null) return { error: "status git worktree gak kebaca" };
+  if (dirty.trim()) {
+    const add = await runGit(path, ["add", "-A"], on, 60000);
+    if (add.code !== 0) return { error: `git add gagal: ${why(add, "")}` };
+    const c = await runGit(path, ["commit", "-m", String(t.title).split("\n")[0].slice(0, 200)], on, 300000);
+    if (c.code !== 0) return { error: `commit di worktree gagal: ${why(c, "")}` };
+  }
+
+  const before = (await git(repo, ["rev-parse", "HEAD"], on))?.trim();
+  if (!before) return { error: "repo utamanya belum punya commit" };
+  if ((await git(repo, ["merge-base", "--is-ancestor", before, branch], on)) === null) {
+    const trial = await runGit(path, ["merge", "--no-commit", "--no-ff", before], on, 60000);
+    const files = trial.code === 0 ? [] : ((await git(path, ["diff", "--name-only", "--diff-filter=U"], on)) ?? "").split("\n").filter(Boolean);
+    if (await merging(path)) {
+      const abort = await runGit(path, ["merge", "--abort"], on, 60000);
+      if (abort.code !== 0) return { error: `gabungan percobaan di worktree gak bisa dibatalin: ${why(abort, "")}` };
+    }
+    if (files.length) return { conflict: files, into };
+    if (trial.code !== 0) return { error: why(trial, "git merge gagal") };
+  }
+
+  const m = await runGit(repo, ["merge", "--no-edit", branch], on, 300000);
+  if (m.code !== 0) {
+    if (await merging(repo)) await runGit(repo, ["merge", "--abort"], on, 60000);
+    // git nolak karena ada perubahan yang belum di-commit di repo utama: nama file-nya ditulis menjorok
+    const files = String(m.stderr ?? "").split("\n").filter((l) => /^\t\S/.test(l)).map((l) => l.trim());
+    return { error: files.length ? `perubahan kamu yang belum di-commit di repo utama kena juga: ${files.slice(0, 4).join(", ")}. Commit atau stash dulu` : why(m, "git merge gagal") };
+  }
+  return { ok: true, repo, into, before, after: (await git(repo, ["rev-parse", "HEAD"], on))?.trim() ?? before };
+}
+// Sesudah kegabung: folder worktree dan branch-nya dihapus. Tanpa --force dan dengan -d, jadi git menolak kalau masih ada
+// perubahan yang belum kegabung. "" = beres, selain itu alasannya.
+export async function dropWorktree(repo, path, branch, on) {
+  const r = await runGit(repo, ["worktree", "remove", path], on, 60000);
+  if (r.code !== 0) return why(r, "git worktree remove gagal");
+  const b = await runGit(repo, ["branch", "-d", branch], on);
+  return b.code === 0 ? "" : why(b, "git branch -d gagal");
+}

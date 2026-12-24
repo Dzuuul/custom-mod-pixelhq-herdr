@@ -1,8 +1,9 @@
 import { View, div, svg, image } from "gpui-kit";
-import { h_flex, v_flex, InputState, Input, HoverCard } from "gpui-base";
-import { panes, props, run, theme, home, layout, shared, setShared, appHome, readTextFile, writeTextFile, window, focused, checking, terminals, nextCommand, notify, exec, hc } from "herdr";
+import { h_flex, v_flex, InputState, Input, HoverCard, Popover } from "gpui-base";
+import { panes, spaces, props, run, theme, home, layout, shared, setShared, appHome, readTextFile, writeTextFile, window, focused, checking, terminals, nextCommand, notify, exec, hc } from "herdr";
 import { agentOf, duckMood, duckWidth, mood } from "./duck.js";
 import { uniqueName } from "./names.js";
+import { folderActions, wslDistro } from "./folder.js";
 import { createTempel, shotsOf, scan, forget, fit, openShot, isClaude, visionCost, tierOf, TIERS, num, sizeText, saveClip, quotePath, restoreCommand, WHY } from "./tempel.js";
 
 const MONO = "JetBrains Mono";
@@ -59,6 +60,7 @@ export default class CompanyPane extends View {
   init(_props, cx) {
     this.hovered = false;
     this.editing = null;
+    this.menu = false; // menu nama folder lagi kebuka
     this.frame = 0;
     this.file = `${appHome()}/pixel-hq-names.json`;
     cx.timer.every(110, (cx) => {
@@ -155,6 +157,26 @@ export default class CompanyPane extends View {
   // Folder yang lagi dipakai: yang dilaporkan statusline agent (satu-satunya yang benar buat Claude di WSL), lalu folder terminalnya.
   // Setelah agent-nya keluar, labelnya bisa basi, jadi shell selalu pakai folder terminal.
   cwdOf(p) { return (p.program?.agent && this.labelsOf(p.terminal)["agent.cwd"]) || p.cwd; }
+
+  // Menu nama folder: salin jalur, buka di VS Code / pengelola file, terminal baru di situ (folder.js).
+  folderMenu(p, cwd) {
+    const t = theme(), remote = String(p.terminal ?? "").includes("/");
+    const distro = wslDistro(terminals().find((k) => k.address === p.terminal));
+    const pick = async (a, cx) => {
+      if (a.copy) { cx.write_to_clipboard(a.copy); return; }
+      let why = null;
+      try {
+        if (a.tab) { run("tab.new", { space: spaces().find((s) => (s.tabs ?? []).some((x) => x.id === p.tab))?.id, name: folderInfo(cwd, home()).name.slice(0, 40), ...a.tab }); return; }
+        const r = await exec(a.cmd, a.args, { timeout: 20000 });
+        if (r.code !== 0 && !a.anyCode) why = String(r.stderr || r.stdout || "").trim().split("\n").pop() || `kode ${r.code}`;
+      } catch (e) { why = String(e?.message ?? e); }
+      if (why) try { notify({ title: `Gagal: ${a.label}`, body: why.slice(0, 200), level: "warning", timeout: 8000 }); } catch {}
+    };
+    return v_flex().p(4).min_w(210).bg(t.popover).border_1().border_color(t.border).font_family(MONO).text_size(11).text_color(t.foreground)
+      .child(div().px(8).py(4).max_w(420).truncate().text_size(10).text_color(t.dim).child(cwd))
+      .children(folderActions(cwd, window()?.platform ?? "linux", { remote, distro }).map((a) => div().id(`pf-${a.id}-${p.pane}`).px(8).h(24).flex().items_center().cursor_pointer()
+        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); this.menu = false; cx.notify(); cx.spawn(async (cx) => pick(a, cx)); }).child(a.label)));
+  }
 
   // Pratinjau tempelan di header: gambar jadi thumbnail, teks jadi chip. Kartu yang muncul waktu disorot berisi
   // gambar yang lebih besar plus ukuran dan perkiraan token, atau isi teksnya.
@@ -280,7 +302,7 @@ export default class CompanyPane extends View {
       : st === "blocked" ? chip("nunggu kamu", t.blocked ?? "#e8744f", bang(t.blocked ?? "#e8744f"))
       : st === "done" ? chip("kelar", t.done ?? "#8ec07c", tick(t.done ?? "#8ec07c"))
       : species ? chip("lagi santai", t.dim ?? "#9a8f86") : null;
-    const dir = folderInfo(this.cwdOf(p), home());
+    const cwd = this.cwdOf(p), dir = folderInfo(cwd, home());
     const shots = p.terminal ? shotsOf(this.tempel, p.terminal) : [];
     const edit = (field, el, width) => this.editing?.pane === pane && this.editing.field === field
       ? div().id(`pe-${pane}-${field}`).flex_none().w(width).h(22).px(6).flex().items_center().relative()
@@ -314,10 +336,11 @@ export default class CompanyPane extends View {
           .child(div().absolute().right(0).top(1).bottom(1).w(1).bg("#89b4fa66"))
           .font_family(MONO).font_bold().text_size(9.5).text_color("#b4befe")
           .child((custom.role ?? ROLE(p)).toUpperCase()), 120)))
-      .when(Boolean(dir), el => el.child(h_flex().id(`pf-${pane}`).min_w(Math.min(150, 34 + dir.name.length * 6.7)).gap(6).px(7).h(20).items_center()
-        .bg(projectColor(dir.name) + "1f").border_1().border_color(projectColor(dir.name) + "66").tooltip(`Folder yang lagi dipakai: ${dir.path}`)
+      .when(Boolean(dir), el => el.child(Popover.new(`pf-menu-${pane}`).open(this.menu).on_open_change((open, cx) => { this.menu = open; cx.notify(); })
+        .content(this.menu ? this.folderMenu(p, cwd) : div()).trigger(h_flex().id(`pf-${pane}`).cursor_pointer().min_w(Math.min(150, 34 + dir.name.length * 6.7)).gap(6).px(7).h(20).items_center()
+        .bg(projectColor(dir.name) + "1f").border_1().border_color(projectColor(dir.name) + "66").when(!this.menu, (x) => x.tooltip(`Folder yang lagi dipakai: ${dir.path}. Klik buat menunya`))
         .child(folderIcon(projectColor(dir.name)))
-        .child(div().min_w(0).max_w(220).truncate().font_family(MONO).font_bold().text_size(11).text_color(projectColor(dir.name)).child(dir.name))))
+        .child(div().min_w(0).max_w(220).truncate().font_family(MONO).font_bold().text_size(11).text_color(projectColor(dir.name)).child(dir.name)))))
       .child(div().flex_1().min_w(0).truncate().font_family(MONO).text_size(11).text_color(t.dim).child(dir && dir.path !== dir.name ? dir.path : ""))
       .when(shots.length > 0, el => el.child(this.thumbs(t, pane, shots, this.modelOf(p.terminal))))
       .when(Boolean(status), el => el.child(status))

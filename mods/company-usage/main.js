@@ -8,10 +8,11 @@
 // Tab JATAH HARIAN: kuota mingguan dibagi per hari (budget.js), pemakaian tiap hari minggu ini, dan pengaturan jatahnya.
 // Lewat jatah cuma notifikasi (dari company-status) dan chip HARI merah; gak ada yang ditahan.
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import * as fs from "fs/promises";
 import { readState } from "./state.js";
 import { budgetSettings, saveBudget, budgetWeek, stepAlloc, fitAlloc, fmtPct, fmtDayTime, BUDGET_PRESETS } from "./budget.js";
-import { agents, terminals, shared, setShared, theme, home, appHome, readTextFile, closeOverlay, props } from "herdr";
+import { agents, terminals, shared, setShared, theme, home, appHome, readTextFile, closeOverlay, props, run, window } from "herdr";
 
 const MONO = "JetBrains Mono, Menlo, monospace";
 const dir = () => `${home()}/.local/state/pixel-hq`;
@@ -67,6 +68,20 @@ export function parseSessions(text) {
     return Array.isArray(x) ? x.filter((r) => r && typeof r === "object" && typeof r.id === "string").sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0)) : [];
   } catch { return []; }
 }
+// Sesi yang cocok sama semua kata yang dicari (prompt, balasan, folder, staf, model, atau id-nya).
+export function findSessions(list, query) {
+  const words = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  return words.length ? list.filter((r) => { const s = [r.prompt, r.reply, r.cwd, r.staff, r.model, r.id].join("\n").toLowerCase(); return words.every((w) => s.includes(w)); }) : list;
+}
+// Argumen tab.new buat melanjutkan sesi di foldernya. Folder WSL dari Herdr di Windows lewat wsl.exe (distro bawaan).
+// Shell login, biar PATH-nya sama dengan terminal biasa; sesudah Claude keluar shell-nya tetap ada. null = gak bisa.
+export function resumeSpec(r, platform) {
+  if (!r?.cwd || !/^[\w-]{1,100}$/.test(r.id ?? "")) return null;
+  const cmd = `claude --resume ${r.id}`, bash = ["bash", "-lic", `${cmd}; exec bash -i`];
+  if (platform !== "windows") return { folder: r.cwd, argv: bash };
+  if (r.cwd.startsWith("/")) return { argv: ["wsl.exe", "--cd", r.cwd, "-e", ...bash] };
+  return { folder: r.cwd, argv: ["powershell.exe", "-NoExit", "-Command", cmd] };
+}
 const sum = (l, k) => l.reduce((a, r) => a + (typeof r[k] === "number" ? r[k] : 0), 0);
 const mean = (l) => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : null);
 // Kelompokkan riwayat per `key` (staf/model): jumlah kelar, gagal, biaya, rata-rata durasi yang kelar. Urut dari yang paling banyak.
@@ -99,6 +114,10 @@ export default class Usage extends View {
     this.history = [];
     this.runs = [];
     this.sessions = [];
+    this.query = "";
+    this.msg = "";
+    this.search = InputState.new({ placeholder: "Cari prompt, balasan, folder, staf" });
+    this.search.on("change", (_e, cx) => { this.query = this.search.value(); cx.notify(); });
     this.opened = null; // id sesi yang detailnya lagi dibuka
     this.days = PERIODS[0];
     // dibuka dari tombol REKAP di kanban: langsung ke tab rekap (sekali itu aja, berikutnya balik ke usage)
@@ -237,12 +256,37 @@ export default class Usage extends View {
       .child(div().text_size(10).text_color(t.dim).child(`Riwayat ${this.runs.length} kali jalan disimpan 90 hari di ~/.config/herdr-app/pixel-hq-kanban-history.json. Biaya = perkiraan dari statusline Claude Code.`));
   }
 
+  // Terminal yang masih membuka sesi ini, atau null. Alamat terminal dipakai ulang, jadi cuma sesi terakhir di alamat itu
+  // yang dihitung, dan terminalnya harus udah ada waktu sesi itu terakhir aktif.
+  liveTerm(r) {
+    if (r.ended || !r.term || this.sessions.find((x) => x.term === r.term)?.id !== r.id) return null;
+    const a = agents().find((x) => x.address === r.term && /claude/i.test(`${x.app ?? ""} ${x.program?.name ?? ""}`));
+    const born = a && terminals().find((x) => x.address === r.term)?.created_ms;
+    return a && (born ?? 0) <= (r.updated ?? 0) * 1000 + 1000 ? a.address : null;
+  }
+
+  resume(r, cx) {
+    const live = this.liveTerm(r);
+    cx.spawn(async (cx) => {
+      try {
+        if (live) run("agent.focus", { terminal: live });
+        else {
+          const platform = window()?.platform ?? "linux", spec = resumeSpec(r, platform);
+          if (!spec) { this.msg = "Folder atau id sesi ini gak tercatat."; cx.notify(); return; }
+          if (spec.folder && !(await fs.exists(spec.folder).catch(() => true))) { this.msg = `Folder ${r.cwd} udah gak ada, sesinya gak bisa dilanjutkan.`; cx.notify(); return; }
+          run("tab.new", { name: folderName(r.cwd).slice(0, 40), ...spec });
+        }
+        this.close();
+      } catch (e) { this.msg = `Gagal membuka: ${e?.message ?? e}`; cx.notify(); }
+    });
+  }
+
   sessionRow(r, i) {
     const t = theme(), open = this.opened === r.id;
     const cell = (w, text, color) => div().w(w).flex_none().flex().justify_end().truncate().text_color(color).child(text);
     const who = [r.staff, folderName(r.cwd)].filter(Boolean).join(" · ") || "-";
     const row = h_flex().id(`sesi-${i}`).gap(8).px(4).py(3).text_size(11).rounded(4).cursor_pointer().hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { this.opened = open ? null : r.id; cx.notify(); })
+      .on_click((_e, cx) => { this.opened = open ? null : r.id; this.msg = ""; cx.notify(); })
       .child(div().w(112).flex_none().text_color(t.muted).child(fmtWhen(r.start ?? r.updated ?? 0)))
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().child(oneLine(r.prompt) || "(tanpa prompt)"))
@@ -254,23 +298,32 @@ export default class Usage extends View {
     const field = (label, text) => v_flex().gap(2)
       .child(div().text_size(9.5).font_bold().text_color(t.dim).child(label))
       .child(div().text_size(10.5).child(String(text)));
+    const live = this.liveTerm(r);
     return v_flex().gap(6).bg(t.surface).rounded(6).p(4).child(row)
       .child(v_flex().gap(8).px(4).pb(4)
+        .child(h_flex().gap(8).items_center()
+          .child(div().id(`lanjut-${i}`).px(8).h(22).flex().items_center().cursor_pointer().rounded(4).bg("#89b4fa").text_color(t.chrome).text_size(10).font_bold()
+            .hover((s) => s.opacity(0.85)).tooltip(live ? "Sesi ini masih kebuka: pindah ke terminalnya" : "Buka tab baru di folder sesi ini dan lanjutkan percakapannya")
+            .on_click((_e, cx) => this.resume(r, cx)).child(live ? "BUKA TERMINALNYA ▸" : "LANJUTKAN ▸"))
+          .child(div().text_size(10).text_color("#f38ba8").child(this.msg)))
         .child(field("PROMPT PERTAMA", r.prompt || "-"))
         .child(field("BALASAN TERAKHIR", r.reply || "-"))
         .child(field("FOLDER", r.cwd || "-"))
-        .child(field("LANJUTKAN (dari folder itu)", `claude --resume ${r.id}`))
+        .child(field("PERINTAHNYA (dari folder itu)", `claude --resume ${r.id}`))
         .child(field("TRANSKRIP LENGKAP", r.transcript || "-"))
         .child(div().text_size(10).text_color(t.dim).child(`${r.turns ?? 0} prompt${typeof r.tokens === "number" ? ` · ${fmtTok(r.tokens)} token` : ""} · terakhir aktif ${fmtWhen(r.updated ?? 0)}`)));
   }
 
   riwayat() {
     const t = theme(), from = Date.now() / 1000 - this.days * 86400;
-    const list = this.sessions.filter((r) => (r.updated ?? 0) >= from);
+    const q = this.query.trim();
+    const list = q ? findSessions(this.sessions, q) : this.sessions.filter((r) => (r.updated ?? 0) >= from); // nyari = semua periode
     const cost = sum(list, "cost");
     return v_flex().gap(6)
-      .child(this.section("RIWAYAT SESI", `${list.length} sesi dalam ${this.days} hari terakhir${cost ? ` · $${cost.toFixed(2)}` : ""} · klik buat detail`))
-      .children(list.length ? list.slice(0, MAX_ROWS).map((r, i) => this.sessionRow(r, i)) : [div().text_size(11).text_color(t.dim).child(this.sessions.length
+      .child(this.section("RIWAYAT SESI", `${list.length} sesi ${q ? "yang cocok" : `dalam ${this.days} hari terakhir`}${cost ? ` · $${cost.toFixed(2)}` : ""} · klik buat detail dan melanjutkan`))
+      .child(div().h(28).px(10).flex().items_center().bg(t.surface).border_1().border_color(t.border).rounded(5)
+        .child(Input.new(this.search).w_full().text_size(11.5).text_color(t.foreground)))
+      .children(list.length ? list.slice(0, MAX_ROWS).map((r, i) => this.sessionRow(r, i)) : [div().text_size(11).text_color(t.dim).child(q ? `Gak ada sesi yang cocok dengan "${q}".` : this.sessions.length
         ? `Gak ada sesi dalam ${this.days} hari terakhir. Coba periode yang lebih panjang.`
         : "Belum ada catatan. Sesi tercatat mulai prompt berikutnya di Claude Code (butuh hook aktivitas: sh install.sh / install.cmd).")])
       .when(list.length > MAX_ROWS, (el) => el.child(div().text_size(10).text_color(t.dim).child(`Ditampilkan ${MAX_ROWS} sesi terbaru.`)))

@@ -2,9 +2,10 @@
 // HASIL dari layar, space di mesin lain, notifikasi HP, riwayat rekap, dan pilihan baru dari terminal. Jalankan: sh tests/run-js.sh
 import { M, reset } from "./mock.js";
 import {
-  KanbanEngine, answerChoices, promptOf, screenText, parseClock, nextRun, runCopy, slugOf, gitStart, gitDiff, makeWorktree,
+  KanbanEngine, answerChoices, promptOf, screenText, parseClock, nextRun, runCopy,
   pushArgs, historyEntry, addHistory, importInbox, checkCommand, termOf, tailOf, CHECK_FIXES, HISTORY_DAYS,
 } from "./kanban.js";
+import { slugOf, gitStart, gitDiff, makeWorktree } from "./kanban-git.js";
 
 const FILE = "/cfg/pixel-hq-kanban.json", HIST = "/cfg/pixel-hq-kanban-history.json";
 const LAST = (a) => `/home/.local/state/pixel-hq/last/${a}.json`;

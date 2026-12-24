@@ -75,8 +75,8 @@ printf 'isi detail' | run "$F/.local/bin/pixel-hq-task" -d - "Kedua" > /dev/null
 check "dua task masuk inbox" 'js "$CFG/pixel-hq-kanban-inbox.json" "len(d) == 2 and d[0][\"column\"] == \"doing\" and d[0][\"model\"] == \"sonnet\" and d[0][\"limitStop\"] is True and d[1][\"detail\"] == \"isi detail\""'
 run "$F/.local/bin/pixel-hq-task" -m gpt "x" > /dev/null 2>&1; rc=$?
 check "model salah ditolak" '[ $rc -eq 2 ]'
-run "$F/.local/bin/pixel-hq-task" --cek "npm test" --biaya 1.5 --hentikan -w --jam 7:30 --ulang kerja "Ketiga" > /dev/null
-check "pilihan 2.8: cek, biaya, worktree, jadwal" 'js "$CFG/pixel-hq-kanban-inbox.json" "d[-1][\"title\"] == \"Ketiga\" and d[-1][\"check\"] == \"npm test\" and d[-1][\"costMax\"] == 1.5 and d[-1][\"limitStop\"] is True and d[-1][\"worktree\"] is True and d[-1][\"atTime\"] == \"07:30\" and d[-1][\"repeat\"] == \"kerja\" and d[-1][\"column\"] == \"todo\""'
+run "$F/.local/bin/pixel-hq-task" --cek "npm test" --biaya 1.5 --hentikan -w --review --agent codex --jam 7:30 --ulang kerja "Ketiga" > /dev/null
+check "pilihan 2.8 dan 2.9: cek, biaya, worktree, jadwal, review, agent" 'js "$CFG/pixel-hq-kanban-inbox.json" "d[-1][\"review\"] is True and d[-1][\"app\"] == \"codex\" and d[-1][\"title\"] == \"Ketiga\" and d[-1][\"check\"] == \"npm test\" and d[-1][\"costMax\"] == 1.5 and d[-1][\"limitStop\"] is True and d[-1][\"worktree\"] is True and d[-1][\"atTime\"] == \"07:30\" and d[-1][\"repeat\"] == \"kerja\" and d[-1][\"column\"] == \"todo\""'
 run "$F/.local/bin/pixel-hq-task" -k --jam 09:00 "x" > /dev/null 2>&1; rc=$?
 check "--kerjakan bareng --jam ditolak" '[ $rc -eq 2 ]'
 run "$F/.local/bin/pixel-hq-task" --hentikan "x" > /dev/null 2>&1; rc=$?
