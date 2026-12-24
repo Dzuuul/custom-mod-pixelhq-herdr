@@ -5,7 +5,8 @@
 - skrip Windows (.ps1, .cmd) ASCII saja (PowerShell 5.1 membacanya sebagai ANSI) dan gak ada BOM di file lain
 - semua file JSON di layouts/, themes/, mods/ valid; version.json punya versi x.y.z
 - state.js di company-status, company-usage, dan company-agents sama persis (mod gak bisa saling impor)
-- budget.js di company-status dan company-usage, clipimg.js di company-pane dan company-kanban juga (alasannya sama)
+- budget.js di company-status dan company-usage, clipimg.js di company-pane dan company-kanban juga (alasannya sama),
+  begitu juga duck.js, cast.js, dan names.js di company-agents dan company-pane
 - skrip .sh lolos `sh -n`, skrip .py lolos kompilasi
 - .gitattributes masih mengatur akhir baris (.sh LF, .ps1/.cmd CRLF)
 """
@@ -80,7 +81,10 @@ def main() -> int:
     # file yang dipakai beberapa mod (mod gak bisa saling impor)
     for name, first, *others in (("state.js", "company-status", "company-usage", "company-agents"),
                                  ("budget.js", "company-status", "company-usage"),
-                                 ("clipimg.js", "company-pane", "company-kanban")):
+                                 ("clipimg.js", "company-pane", "company-kanban"),
+                                 ("duck.js", "company-agents", "company-pane"),
+                                 ("cast.js", "company-agents", "company-pane"),
+                                 ("names.js", "company-agents", "company-pane")):
         a = open(os.path.join(ROOT, "mods", first, name), "rb").read()
         for other in others:
             if a != open(os.path.join(ROOT, "mods", other, name), "rb").read():

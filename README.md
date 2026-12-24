@@ -15,6 +15,7 @@ antarmuka berbahasa Indonesia santai, papan kanban yang bisa menyuruh agent kerj
 | --- | --- |
 | **Bahasa Indonesia santai/gaul** di semua tampilan: status bar, sidebar, panel, form rekrut, editor figur, lembar hotkey, notifikasi updater, nama jabatan | semua mod `company-*` |
 | **Nama staf acak dan unik**: tiap terminal baru (staf baru / sesi baru) dapat nama orang, binatang, atau peliharaan yang belum dipakai staf lain | `company-agents/names.js`, `company-pane` |
+| **[Karakter per staf](#karakter-per-staf)** (2.10): 111 karakter piksel yang ngikutin nama staf (binatang, orang, peliharaan), bisa dimatikan | `company-agents/cast.js`, `duck.js` |
 | **Pencarian staf dua bahasa**: `ngetik`, `santai`, `kelar`, `nunggu` dan padanan Inggrisnya sama-sama jalan | `company-agents` |
 | **Papan Kanban** (dialog 3 kolom + panel kanan) dan mesin yang mengirim task ke staf, dengan **EDIT**, **STOP**, dan **LIHAT** di kartu | `company-kanban`, `company-status/kanban.js`, `layouts/pixel-hq.json` |
 | Kanban yang **tahu kapan berhenti**: task ditahan kalau usage Claude hampir habis, kartu **PERLU JAWABAN** kalau staf nanya balik, batas waktu yang bisa menghentikan agent, dan biaya/token per task | `company-status/kanban.js`, `company-kanban` |
@@ -414,6 +415,24 @@ dan bisa dicari lewat kotak "Cari staf".
 - Tersimpan di `~/.config/herdr-app/pixel-hq-names.json` (kunci = id panel), jadi nama bertahan selama panelnya ada.
 - Panel yang sudah hilang lebih dari 5 menit dibuang dari file itu, supaya namanya bisa dipakai lagi.
 - Ini berlaku untuk semua terminal (termasuk shell biasa), bukan cuma agent.
+
+## Karakter per staf
+
+Bentuk tiap staf ngikutin **namanya**, di kantor, daftar agent, dan header panel:
+
+- **Binatang** jadi binatangnya: Rusa bertanduk, Rangkong berparuh besar, Gajah berbelalai, Harimau loreng, Kunang menyala.
+- **Orang** (Citra, Budi, Lestari, ...) punya rambut, hijab, peci, topi, kacamata, warna kulit, dan baju sendiri-sendiri.
+- **Peliharaan** (Mochi, Oreo, Boba, ...) jadi kucing, anjing, hamster, kelinci, atau singa dengan corak sendiri.
+
+Nama yang sama selalu dapat karakter yang sama, juga setelah Herdr dibuka ulang. **Ganti nama = ganti karakter**: klik nama di
+header panel dan tulis `Rusa`. Kata umum juga dikenali (`Kucing Oren`, `Pak Singa`). Nama lain jadi orang yang dirakit
+dari namanya. `Mochi 2` bentuknya sama dengan `Mochi`.
+
+- **Programnya** kelihatan dari warna kartu di dada dan logo laptopnya: oranye Claude, biru Codex, abu-abu OpenCode, hijau
+  Antigravity, emas Hermes, ungu yang lain. Sub-agent di depan meja tetap digambar sesuai programnya.
+- **Galeri dan saklarnya** di dialog Figur kolam (ikon bebek di atas daftar agent, atau klik kanan karakternya), tab
+  **Karakter**. Pilih `Seragam, ikut program` buat balik ke tampilan lama.
+- Space yang pakai set gambar atau emoji sendiri tetap pakai set itu di kantor.
 
 ## Label "Ngerjain <folder>"
 
