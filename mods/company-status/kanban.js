@@ -474,8 +474,10 @@ export class KanbanEngine {
       let changed = false;
       const note = (t, n) => { if (t.note !== n) { t.note = n; changed = true; } };
       const tell = (n) => { try { notify(n); } catch {} this.phone(n); };
+      // task berhenti (kelar, gagal, dihentikan): model/effort staf yang sempat diganti dikembalikan
+      const giveBack = (t) => { const back = backOf(t); if (t.agent && back.length) t.restore = back; };
       const fail = (t, why) => {
-        t.failed = why; t.failedAt = now; note(t, why); changed = true;
+        t.failed = why; t.failedAt = now; note(t, why); changed = true; giveBack(t);
         tell({ title: "Task gagal", body: `${t.title}: ${why}`, level: "error", timeout: 15000 });
       };
       const missed = (t, why) => { t.tries = (t.tries ?? 0) + 1; changed = true; if (t.tries >= MAX_TRIES) fail(t, `${why} (${MAX_TRIES}x)`); else note(t, `${why}, nyoba lagi…`); };
@@ -505,18 +507,24 @@ export class KanbanEngine {
         if (m.cost != null) { const c = Math.round((m.cost >= t.costStart ? m.cost - t.costStart : m.cost) * 10000) / 10000; if (t.cost !== c) { t.cost = c; changed = true; } }
         if (m.tok != null) { const k = Math.round(m.tok >= (t.tokStart ?? 0) ? m.tok - (t.tokStart ?? 0) : m.tok); if (t.tokens !== k) { t.tokens = k; changed = true; } }
       };
+      // staf gak nunggu jawaban lagi: lamanya nunggu dicatat, biar gak dihitung ke batas waktu dan durasi
+      const endAsking = (t) => {
+        if (!t.asking) return;
+        t.askedMs = (t.askedMs ?? 0) + Math.max(0, now - (t.askingSince ?? now));
+        delete t.asking; delete t.askingSince; delete t.choices;
+      };
+      // agent di tab yang dibuka mesin buat task `t` (byTab). Tab lama bernama sama (oldPanes) bukan punyanya.
+      const inOwnTab = (t, a) => a.space === t.space && a.tab_name === t.byTab && !t.oldPanes?.includes(a.pane);
       const stopTask = async (t, a, why) => {
         // staf yang lagi nunggu jawaban gak ditekan tombol stop-nya: bisa menghapus jawaban yang lagi kamu ketik
         if (a && t.sentAt && !t.asking) await hc(["interrupt", a.address]).catch(() => null);
-        t.failed = why; t.stopped = true; t.failedAt = now; delete t.asking; delete t.held; delete t.checking; delete t.checkWanted; changed = true;
+        endAsking(t);
+        t.failed = why; t.stopped = true; t.failedAt = now; delete t.held; delete t.checking; delete t.checkWanted; changed = true;
         note(t, a ? `${why}, ${name(a)} disuruh berhenti` : why);
-        const back = backOf(t);
-        if (a && back.length) t.restore = back;
+        if (a) giveBack(t);
       };
       const done = (t, a, why) => {
-        t.column = "done"; t.finishedAt = now; t.notifyDone = true; note(t, why); changed = true;
-        const back = backOf(t);
-        if (back.length) t.restore = back;
+        t.column = "done"; t.finishedAt = now; t.notifyDone = true; note(t, why); changed = true; giveBack(t);
       };
       // dikirim ke staf: catat siapa dan model apa (buat rekap), dan posisi git-nya (buat diff di kartu)
       const sentTo = async (t, a) => {
@@ -564,8 +572,15 @@ export class KanbanEngine {
           const wt = Boolean(t.worktree);
           const want = !wt && t.target ? ag.find((a) => a.address === t.target && a.space === t.space) : null;
           if (!wt && t.target && !want) { delete t.target; delete t.targetName; note(t, "Staf pilihan udah ilang, pindah ke otomatis"); changed = true; }
-          const ok = (a) => a.space === t.space && !claimed.has(a.address) && isFree(a);
+          // agent di tab baru milik task lain belum boleh diambil, walau pemiliknya belum nempel
+          const ok = (a) => a.space === t.space && !claimed.has(a.address) && isFree(a)
+            && !d.tasks.some((o) => o !== t && o.column === "doing" && !o.failed && o.sentAt && o.byTab && !o.agent && inOwnTab(o, a));
           const staged = !wt && t.agent ? ag.find((a) => a.address === t.agent) : null;
+          if (t.agent && !staged) {
+            // staf yang udah disetel model/effort-nya keburu hilang: staf penggantinya mulai dari awal
+            for (const k of ["agent", "preIdx", "prevSaved", "prevModel", "prevEffort"]) delete t[k];
+            changed = true;
+          }
           const free = wt ? null : staged ? (isFree(staged) ? staged : null) : want ? (ok(want) ? want : null) : t.target ? null : ag.find(ok);
           const newTab = wt || (!free && !staged && !want && !ag.some((a) => a.space === t.space));
           // usage Claude hampir habis: jangan kirim dulu (kecuali kamu klik KIRIM AJA di kartunya)
@@ -622,13 +637,15 @@ export class KanbanEngine {
             // space di mesin lain: agent barunya gak bisa membuka gambar di komputer ini, jadi jalurnya gak ditulis
             const paths = machineOf(t) ? [] : undefined;
             run("tab.new", { space: t.space, name: t.title.slice(0, 40), argv: newAgentArgv(t), task: promptOf(t, byId, paths), ...(folder ? { folder } : {}) });
-            t.sentAt = now; t.byTab = t.title.slice(0, 40); note(t, wt ? `Buka agent Claude baru di worktree ${t.wtBranch}` : "Buka agent Claude baru"); changed = true;
+            t.sentAt = now; t.byTab = t.title.slice(0, 40);
+            t.oldPanes = ag.filter((x) => x.space === t.space && x.tab_name === t.byTab).map((x) => x.pane);
+            note(t, wt ? `Buka agent Claude baru di worktree ${t.wtBranch}` : "Buka agent Claude baru"); changed = true;
             const g = await gitStart(folder ?? spaceCwd(t), machineOf(t));
             if (g) t.git = g;
           } else note(t, "Nunggu staf di space ini kosong…");
           continue;
         }
-        const a = t.agent ? ag.find((x) => x.address === t.agent) : ag.find((x) => x.space === t.space && x.tab_name === t.byTab);
+        const a = t.agent ? ag.find((x) => x.address === t.agent) : ag.find((x) => !claimed.has(x.address) && inOwnTab(t, x));
         if (a && !t.agent) {
           // sesi baru: biaya mulai dari 0
           t.agent = a.address; t.costStart = 0; t.tokStart = 0; t.agentName = name(a); claimed.add(a.address); changed = true;
@@ -646,7 +663,7 @@ export class KanbanEngine {
           // (jawaban yang dikerjakan kilat, di antara dua putaran mesin). Waktu nunggu ini gak dihitung ke batas waktu.
           const j = a.status === "working" ? null : await this.state(lastOf(a.address), 10000, machineOf(t));
           if (a.status === "working" || (j?.at && j.at > (t.resultAt ?? 0))) {
-            delete t.asking; delete t.choices; t.askedMs = (t.askedMs ?? 0) + Math.max(0, now - (t.askingSince ?? now)); delete t.askingSince; changed = true;
+            endAsking(t); changed = true;
           } else { note(t, `${name(a)} nanya balik, nunggu jawaban kamu`); continue; }
         }
         if (t.checkWanted || t.checking) {
@@ -666,16 +683,13 @@ export class KanbanEngine {
           delete t.checking; changed = true;
           if (r.code === 0) { t.checkOk = true; t.checkLog = tailOf(out, 12, 800); done(t, a, `Kelar oleh ${name(a)}, cek lolos`); continue; }
           t.checkLog = tailOf(out, 30, 2000);
-          const back = backOf(t);
           if (typeof r.code !== "number") {
             fail(t, `Cek gak bisa dijalankan (atau lewat 10 menit): ${String(r.stderr ?? "").trim().split("\n").pop().slice(0, 100)}`);
-            if (back.length) t.restore = back;
             continue;
           }
           t.checkRounds = (t.checkRounds ?? 0) + 1;
           if (t.checkRounds > CHECK_FIXES) {
             fail(t, `Cek masih gagal setelah ${CHECK_FIXES}x dibenerin (kode ${r.code})`);
-            if (back.length) t.restore = back;
             continue;
           }
           const s = await hc(["send", a.address, fixPrompt(t, r)]).catch(() => null);

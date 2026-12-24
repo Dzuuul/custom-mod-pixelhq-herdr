@@ -38,7 +38,7 @@ const COLS = [
   { id: "done", label: "SELESAI", color: "#a6e3a1" },
 ];
 // Field yang diisi mesin selama task jalan; dibuang tiap task dipindah atau diulang.
-const RUNTIME = ["sentAt", "agent", "seen", "byTab", "finishedAt", "preIdx", "prevSaved", "prevModel", "prevEffort", "tries", "failed", "failedAt", "overdue", "result", "resultWanted", "resultAt",
+const RUNTIME = ["sentAt", "agent", "seen", "byTab", "oldPanes", "finishedAt", "preIdx", "prevSaved", "prevModel", "prevEffort", "tries", "failed", "failedAt", "overdue", "result", "resultWanted", "resultAt",
   "startedAt", "stopWanted", "stopped", "asking", "askingSince", "askedMs", "held", "noHold", "notifyDone", "cost", "tokens", "costStart", "tokStart",
   "checkWanted", "checking", "checkAt", "checkRounds", "checkOk", "checkLog", "idleAt", "fixAt", "overCost", "resultFrom", "choices", "diff", "git", "logged", "agentName", "ranModel"];
 // Pilihan task yang boleh kosong; dibuang dulu tiap task disimpan dari form, lalu diisi lagi yang dipilih.
@@ -428,6 +428,7 @@ export default class Kanban extends View {
     this.change((d) => {
       const t = d.tasks.find((x) => x.id === id); if (!t) return;
       for (const k of RUNTIME) delete t[k];
+      delete t.restore; // kalau gak, model lama dikirim lagi tepat sebelum prompt-nya
       t.column = "doing"; t.startedAt = Date.now(); t.note = "Diulang, nunggu dikirim ke agent…";
     }, cx);
   }
@@ -481,7 +482,11 @@ export default class Kanban extends View {
     this.change((d) => {
       const t = d.tasks.find((x) => x.id === id);
       if (!t || !t.asking || t.column !== "doing") return;
-      delete t.asking; delete t.choices; t.column = "done"; t.finishedAt = Date.now(); t.note = "Kamu tandai kelar";
+      const now = Date.now();
+      t.askedMs = (t.askedMs ?? 0) + Math.max(0, now - (t.askingSince ?? now)); // nunggu jawaban gak dihitung ke durasi
+      delete t.asking; delete t.askingSince; delete t.choices; t.column = "done"; t.finishedAt = now; t.note = "Kamu tandai kelar";
+      const back = [t.prevModel && `/model ${t.prevModel}`, t.prevEffort && `/effort ${t.prevEffort}`].filter(Boolean);
+      if (t.agent && back.length) t.restore = back; // dikirim mesin kanban waktu stafnya nganggur
     }, cx);
   }
 

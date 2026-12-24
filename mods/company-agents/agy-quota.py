@@ -9,7 +9,7 @@ import os
 import re
 import shutil
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib import parse, request
 
 AGY_HOME = os.environ.get("AGY_HOME") or os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli")
@@ -122,7 +122,7 @@ def get_valid_token():
         token["access_token"] = access_token
         if refreshed.get("expires_in"):
             token["expires_in"] = refreshed["expires_in"]
-            token["expiry"] = datetime.now().astimezone().replace(microsecond=0).isoformat()
+            token["expiry"] = (datetime.now().astimezone().replace(microsecond=0) + timedelta(seconds=int(refreshed["expires_in"]))).isoformat()
         token_data["token"] = token
         try:
             with open(TOKEN_FILE, "w", encoding="utf-8") as f:

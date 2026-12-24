@@ -40,11 +40,20 @@ function paneFrame(node) {
   return null;
 }
 
-function folder(cwd) {
-  if (!cwd) return "";
-  const h = home();
-  return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
+// Folder buat header: nama foldernya (ditonjolkan) dan jalur lengkapnya, home ditulis "~". Jalurnya bisa jalur Windows,
+// atau jalur WSL yang home-nya beda dengan home Herdr. null = gak diketahui.
+function folderInfo(cwd, h) {
+  if (!cwd) return null;
+  const path = cwd.replace(/[\\/]+$/, "") || "/";
+  const base = path.startsWith(h) && /^([\\/]|$)/.test(path.slice(h.length)) ? h : /^\/home\/[^/]+(?=\/|$)/.exec(path)?.[0];
+  const short = base ? `~${path.slice(base.length)}` : path;
+  return { name: short.split(/[\\/]+/).pop() || short, path: short };
 }
+// Warna per proyek, sama dengan meja staf (projectColor di company-agents/main.js).
+const PROJECT_COLORS = ["#a6e3a1", "#fab387", "#89b4fa", "#f5c2e7", "#f9e2af", "#94e2d5", "#cba6f7", "#f38ba8"];
+const projectColor = (name) => PROJECT_COLORS[[...name.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % PROJECT_COLORS.length];
+const folderIcon = (c) => div().relative().flex_none().w(11).h(9)
+  .children([div().absolute().left(0).top(0).w(5).h(2).bg(c), div().absolute().left(0).top(2).w(11).h(7).bg(c)]);
 
 export default class CompanyPane extends View {
   init(_props, cx) {
@@ -136,10 +145,16 @@ export default class CompanyPane extends View {
     exec(cmd, args, { timeout: 10000 }).catch(() => {});
   }
 
+  labelsOf(term) { return terminals().find((k) => k.address === term)?.labels ?? {}; }
+
   modelOf(term) {
-    const L = terminals().find((k) => k.address === term)?.labels ?? {};
+    const L = this.labelsOf(term);
     return L["agent.model"] ?? L["claude.model"] ?? "";
   }
+
+  // Folder yang lagi dipakai: yang dilaporkan statusline agent (satu-satunya yang benar buat Claude di WSL), lalu folder terminalnya.
+  // Setelah agent-nya keluar, labelnya bisa basi, jadi shell selalu pakai folder terminal.
+  cwdOf(p) { return (p.program?.agent && this.labelsOf(p.terminal)["agent.cwd"]) || p.cwd; }
 
   // Pratinjau tempelan di header: gambar jadi thumbnail, teks jadi chip. Kartu yang muncul waktu disorot berisi
   // gambar yang lebih besar plus ukuran dan perkiraan token, atau isi teksnya.
@@ -265,6 +280,7 @@ export default class CompanyPane extends View {
       : st === "blocked" ? chip("nunggu kamu", t.blocked ?? "#e8744f", bang(t.blocked ?? "#e8744f"))
       : st === "done" ? chip("kelar", t.done ?? "#8ec07c", tick(t.done ?? "#8ec07c"))
       : species ? chip("lagi santai", t.dim ?? "#9a8f86") : null;
+    const dir = folderInfo(this.cwdOf(p), home());
     const shots = p.terminal ? shotsOf(this.tempel, p.terminal) : [];
     const edit = (field, el, width) => this.editing?.pane === pane && this.editing.field === field
       ? div().id(`pe-${pane}-${field}`).flex_none().w(width).h(22).px(6).flex().items_center().relative()
@@ -287,9 +303,10 @@ export default class CompanyPane extends View {
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))
       .child(avatar)
-      .child(h_flex().flex_none().gap(7).items_center()
-        .child(edit("name", div().id(`pn-${pane}`).truncate().max_w(220).px(3).font_family(MONO).font_bold().text_size(12).text_color(t.foreground).child(title), 170))
-        .child(edit("role", div().id(`pr-${pane}`).flex_none().px(6).h(18).flex().items_center().relative()
+      // panel sempit: nama dan peran yang menyusut duluan, biar nama foldernya tetap kebaca
+      .child(h_flex().min_w(0).overflow_hidden().gap(7).items_center()
+        .child(edit("name", div().id(`pn-${pane}`).min_w(0).truncate().max_w(220).px(3).font_family(MONO).font_bold().text_size(12).text_color(t.foreground).child(title), 170))
+        .child(edit("role", div().id(`pr-${pane}`).min_w(0).overflow_hidden().px(6).h(18).flex().items_center().relative()
           .children(notch("#89b4fa22", [0, 0, 0, 0]))
           .child(div().absolute().left(1).right(1).top(0).h(1).bg("#89b4fa66"))
           .child(div().absolute().left(1).right(1).bottom(0).h(1).bg("#89b4fa66"))
@@ -297,7 +314,11 @@ export default class CompanyPane extends View {
           .child(div().absolute().right(0).top(1).bottom(1).w(1).bg("#89b4fa66"))
           .font_family(MONO).font_bold().text_size(9.5).text_color("#b4befe")
           .child((custom.role ?? ROLE(p)).toUpperCase()), 120)))
-      .child(div().flex_1().truncate().font_family(MONO).text_size(11).text_color(t.dim).child(folder(p.cwd)))
+      .when(Boolean(dir), el => el.child(h_flex().id(`pf-${pane}`).min_w(Math.min(150, 34 + dir.name.length * 6.7)).gap(6).px(7).h(20).items_center()
+        .bg(projectColor(dir.name) + "1f").border_1().border_color(projectColor(dir.name) + "66").tooltip(`Folder yang lagi dipakai: ${dir.path}`)
+        .child(folderIcon(projectColor(dir.name)))
+        .child(div().min_w(0).max_w(220).truncate().font_family(MONO).font_bold().text_size(11).text_color(projectColor(dir.name)).child(dir.name))))
+      .child(div().flex_1().min_w(0).truncate().font_family(MONO).text_size(11).text_color(t.dim).child(dir && dir.path !== dir.name ? dir.path : ""))
       .when(shots.length > 0, el => el.child(this.thumbs(t, pane, shots, this.modelOf(p.terminal))))
       .when(Boolean(status), el => el.child(status))
       .when(this.hovered, el => el
