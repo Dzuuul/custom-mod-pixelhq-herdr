@@ -190,6 +190,12 @@ try {
   $list = @(ConvertFrom-Json -InputObject $raw | ForEach-Object { $_ })
   $last = $list[$list.Count - 1]
   Check 'pixel-hq-task -Cek -Biaya -Hentikan -Worktree -Review -Agent -Jam -Ulang' ($last.review -eq $true -and $last.app -eq 'codex' -and $r.code -eq 0 -and $last.title -eq 'Keempat' -and $last.check -eq 'npm test' -and $last.costMax -eq 1.5 -and $last.limitStop -eq $true -and $last.worktree -eq $true -and $last.atTime -eq '07:30' -and $last.repeat -eq 'kerja' -and $last.column -eq 'todo') "$($r.out)`n$($r.err)`n$raw"
+  $r = Invoke-Tool $shim @('-Sisa', 'Kelima')
+  $list = @(ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($inbox, $utf8)) | ForEach-Object { $_ })
+  $last = $list[$list.Count - 1]
+  Check 'pixel-hq-task -Sisa' ($r.code -eq 0 -and $last.title -eq 'Kelima' -and $last.spare -eq $true -and $last.column -eq 'todo') $r
+  $r = Invoke-Tool $shim @('-Kerjakan', '-Sisa', 'x')
+  Check '-Kerjakan bareng -Sisa ditolak (exit 2)' ($r.code -eq 2) $r
   $r = Invoke-Tool $shim @('-Kerjakan', '-Jam', '09:00', 'x')
   Check '-Kerjakan bareng -Jam ditolak (exit 2)' ($r.code -eq 2) $r
   $r = Invoke-Tool $shim @('-Hentikan', 'x')

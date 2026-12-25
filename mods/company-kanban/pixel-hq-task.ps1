@@ -30,6 +30,7 @@ param(
   [double]$Biaya = 0,
   [switch]$Worktree,
   [switch]$Review,
+  [switch]$Sisa,
   [string]$Agent = '',
   [string]$Jam = '',
   [string]$Ulang = ''
@@ -41,6 +42,7 @@ function Show-Usage {
   Write-Host '                     [-Effort low|medium|high|xhigh|max] [-Prioritas tinggi|normal|rendah]'
   Write-Host '                     [-Batas MENIT] [-Biaya USD] [-Hentikan] [-Cek PERINTAH] [-Worktree]'
   Write-Host '                     [-Review] [-Agent claude|codex|opencode|gemini|...]'
+  Write-Host '                     [-Sisa]  jalan sendiri di hari terakhir sebelum kuota mingguan Claude reset'
   Write-Host '                     [-Jam HH:MM [-Ulang harian|kerja]] "Judul task"'
   Write-Host 'Tanpa -Space: space terminal Herdr tempat perintah ini jalan, kalau bukan di Herdr: space yang lagi dibuka.'
   Write-Host '-Cek: dijalankan di folder agent setelah dia berhenti (mis. "npm test"); gagal = agent disuruh benerin, sampai 3x.'
@@ -66,6 +68,7 @@ if ($Jam) {
 if ($Ulang -and $Ulang -notin @('harian', 'kerja')) { Stop-Usage "ulang '$Ulang' gak dikenal (pilih: harian, kerja)" }
 if ($Agent -and $Agent -cnotmatch '^[a-z0-9_-]{1,40}$') { Stop-Usage '-Agent pakai nama pendeknya, mis. codex' }
 if ($Ulang -and -not $clock) { Stop-Usage '-Ulang butuh -Jam' }
+if ($Sisa -and ($clock -or $Kerjakan)) { Stop-Usage '-Sisa gak bisa bareng -Jam atau -Kerjakan (task-nya nunggu sisa kuota di Antrean)' }
 if ($clock -and $Kerjakan) { Stop-Usage '-Kerjakan gak bisa bareng -Jam (task berjadwal nunggu di Antrean sampai jamnya)' }
 if ($Stdin -and $Detail -and $Detail -ne '-') { Stop-Usage 'pilih salah satu: -Detail TEKS atau -Stdin' }
 # stdin dibaca sebagai UTF-8 dari aliran mentahnya (gak tergantung code page konsol), sama dengan statusLine dan hook
@@ -107,6 +110,7 @@ if ($c) { $entry['check'] = $(if ($c.Length -gt 500) { $c.Substring(0, 500) } el
 if ($Worktree) { $entry['worktree'] = $true }
 if ($Review) { $entry['review'] = $true }
 if ($Agent) { $entry['app'] = $Agent }
+if ($Sisa) { $entry['spare'] = $true }
 if ($clock) { $entry['atTime'] = $clock; if ($Ulang) { $entry['repeat'] = $Ulang } }
 
 $inbox = Join-Path $Cfg 'pixel-hq-kanban-inbox.json'

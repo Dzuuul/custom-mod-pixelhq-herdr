@@ -233,6 +233,7 @@ export default class Usage extends View {
           ? `Gak ada task yang kelar atau gagal dalam ${this.days} hari terakhir. Coba periode yang lebih panjang.`
           : "Belum ada riwayat. Rekap terisi setelah task kanban kelar, gagal, atau dihentikan (mulai versi 2.8). BERSIHKAN di kanban gak menghapus rekap."));
     }
+    const { staff: levels = {}, trophies = [] } = shared("pixel-hq.levels") ?? {};
     const ok = runs.filter((r) => r.outcome === "kelar"), stopped = runs.filter((r) => r.outcome === "dihentikan"), bad = runs.length - ok.length;
     const cost = sum(runs, "cost"), tok = sum(runs, "tokens"), avg = mean(ok.map((r) => r.ms).filter((x) => typeof x === "number"));
     const checked = runs.filter((r) => r.check), passed = checked.filter((r) => r.check === "lolos"), fixes = sum(checked, "fixes");
@@ -251,7 +252,9 @@ export default class Usage extends View {
         .child(this.tile("RATA DURASI", avg == null ? "-" : fmtDur(avg), "task yang kelar, tanpa waktu nunggu jawaban", "#89b4fa"))
         .when(checked.length > 0, (el) => el.child(this.tile("CEK LOLOS", `${passed.length}/${checked.length}`, fixes ? `${fixes}x agent disuruh benerin` : "tanpa perlu dibenerin", "#74c7ec"))))
       .child(this.section("PER HARI", `${n} hari terakhir · hijau kelar, merah gagal/dihentikan`)).child(this.countBars("rekap-hari", vals))
-      .child(this.section("PER STAF", "nama staf waktu task dikirim")).child(this.groupTable("rekap-staf", "STAF", groupRuns(runs, "staff")))
+      .child(this.section("PER STAF", "nama staf waktu task dikirim · level naik dari task yang kelar, lolos CEK, dan lolos REVIEW")).child(this.groupTable("rekap-staf", "STAF", groupRuns(runs, "staff").map((g) => ({ ...g, name: levels[g.name] ? `${g.name} · Lv ${levels[g.name].lv}` : g.name }))))
+      .when(trophies.length > 0, (el) => el.child(this.section("PIALA", "dipajang di jendela kantor")).child(h_flex().gap(6).flex_wrap().children(trophies.map((x) =>
+        div().px(8).h(20).flex().items_center().bg(t.surface).rounded(3).text_size(10.5).text_color(x.color).child(x.name)))))
       .child(this.section("PER MODEL", "model yang dipilih di task, atau model staf waktu itu")).child(this.groupTable("rekap-model", "MODEL", groupRuns(runs, "model")))
       .child(div().text_size(10).text_color(t.dim).child(`Riwayat ${this.runs.length} kali jalan disimpan 90 hari di ~/.config/herdr-app/pixel-hq-kanban-history.json. Biaya = perkiraan dari statusline Claude Code.`));
   }

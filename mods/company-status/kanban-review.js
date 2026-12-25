@@ -40,35 +40,40 @@ export function base64(text) {
   return out;
 }
 
-// $1 = prompt (base64), $2 = titik awal diff, $3 = model (boleh kosong)
+// $1 = prompt (base64), $2 = titik awal diff (kosong = tanpa diff), $3 = model (boleh kosong)
 const SH = `{ printf %s "$1" | base64 -d 2>/dev/null || printf %s "$1" | base64 -D
-git --no-pager diff --no-ext-diff --no-textconv --no-color "$2" | head -c ${DIFF_MAX}
-printf '\\n\\n%s\\n' "${NEW_FILES}"; git ls-files --others --exclude-standard | head -n 200
+if [ -n "$2" ]; then git --no-pager diff --no-ext-diff --no-textconv --no-color "$2" | head -c ${DIFF_MAX}
+printf '\\n\\n%s\\n' "${NEW_FILES}"; git ls-files --others --exclude-standard | head -n 200; fi
 } | claude -p --safe-mode --no-session-persistence --output-format json --tools ${TOOLS} \${3:+--model "$3"}`;
 const ps = (b64, base, model) => [
   "$u = [Text.UTF8Encoding]::new($false); try { [Console]::OutputEncoding = $u } catch {}; $OutputEncoding = $u",
   `$p = $u.GetString([Convert]::FromBase64String('${b64}'))`,
-  `$d = git --no-pager diff --no-ext-diff --no-textconv --no-color ${base} | Out-String`,
-  `if ($d.Length -gt ${DIFF_MAX}) { $d = $d.Substring(0, ${DIFF_MAX}) }`,
-  "$n = git ls-files --others --exclude-standard | Select-Object -First 200 | Out-String",
-  `($p + $d + [char]10 + [char]10 + '${NEW_FILES}' + [char]10 + $n) | claude -p --safe-mode --no-session-persistence --output-format json --tools '${TOOLS}'${model ? ` --model ${model}` : ""}`,
+  ...(base ? [`$d = git --no-pager diff --no-ext-diff --no-textconv --no-color ${base} | Out-String`,
+    `if ($d.Length -gt ${DIFF_MAX}) { $d = $d.Substring(0, ${DIFF_MAX}) }`,
+    "$n = git ls-files --others --exclude-standard | Select-Object -First 200 | Out-String",
+    `$p = $p + $d + [char]10 + [char]10 + '${NEW_FILES}' + [char]10 + $n`] : []),
+  `$p | claude -p --safe-mode --no-session-persistence --output-format json --tools '${TOOLS}'${model ? ` --model ${model}` : ""}`,
   "exit $LASTEXITCODE",
 ].join("; ");
-// Perintah reviewer di folder repo-nya. Di WSL dan mesin lain lewat shell login, biar PATH-nya (nvm, ~/.local/bin) sama dengan terminal.
-export function reviewCommand(t, platform, machine) {
-  const { top, base } = t.git, b64 = base64(reviewPrompt(t));
-  if (!/^[0-9a-f]{7,64}$/.test(base)) throw new Error("titik awal diff gak valid");
-  const model = /^[a-z]+$/.test(t.model ?? "") ? t.model : "";
-  const login = ["-lic", SH, "bash", b64, base, model];
+// Claude tanpa terminal (cuma alat baca) di folder `top`. Di WSL dan mesin lain lewat shell login, biar PATH-nya (nvm,
+// ~/.local/bin) sama dengan terminal. `base`: kalau diisi, diff sejak commit itu ditempel di bawah prompt-nya.
+export function claudeCommand(prompt, { top, base = "", model }, platform, machine) {
+  const b64 = base64(prompt), m = /^[a-z]+$/.test(model ?? "") ? model : "";
+  if (base && !/^[0-9a-f]{7,64}$/.test(base)) throw new Error("titik awal diff gak valid");
+  const login = ["-lic", SH, "bash", b64, base, m];
   if (machine) return { cmd: "bash", args: login, cwd: top };
-  if (platform !== "windows") return { cmd: "sh", args: ["-c", SH, "sh", b64, base, model], cwd: top };
-  if (top.startsWith("/")) return { cmd: "wsl.exe", args: ["--cd", top, "-e", "bash", ...login], cwd: null };
-  return { cmd: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", ps(b64, base, model)], cwd: top };
+  if (platform !== "windows") return { cmd: "sh", args: ["-c", SH, "sh", b64, base, m], cwd: top };
+  if (String(top ?? "").startsWith("/")) return { cmd: "wsl.exe", args: ["--cd", top, "-e", "bash", ...login], cwd: null };
+  return { cmd: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", ps(b64, base, m)], cwd: top };
+}
+// Perintah reviewer di folder repo task itu.
+export function reviewCommand(t, platform, machine) {
+  if (!t.git.base) throw new Error("titik awal diff gak valid");
+  return claudeCommand(reviewPrompt(t), { top: t.git.top, base: t.git.base, model: t.model }, platform, machine);
 }
 
-// Hasil reviewer: { ok: true|false, text, cost }, atau { ok: null, why } kalau review-nya gak jalan / jawabannya gak jelas.
-// Gak pernah menganggap lolos kalau gak ada kata LOLOS.
-export function parseReview(r) {
+// Keluaran `claude -p --output-format json`: { text, cost } atau { why, cost } kalau gagal.
+export function claudeResult(r) {
   let j = null;
   for (const line of String(r?.stdout ?? "").split("\n")) {
     if (!/^\s*[[{]/.test(line)) continue; // baris lain bisa dari .bashrc
@@ -77,12 +82,20 @@ export function parseReview(r) {
     if (x && typeof x.result === "string") j = x;
   }
   const last = (s) => String(s ?? "").split("\n").map((l) => l.trim()).filter(Boolean).pop()?.slice(0, 120);
-  if (!j) return { ok: null, why: last(r?.stderr) ?? `claude keluar dengan kode ${r?.code ?? "?"}` };
+  if (!j) return { why: last(r?.stderr) ?? `claude keluar dengan kode ${r?.code ?? "?"}` };
   const cost = typeof j.total_cost_usd === "number" ? j.total_cost_usd : 0;
-  if (j.is_error || r.code !== 0) return { ok: null, why: last(j.result) ?? "claude error", cost };
-  const lines = j.result.trim().split("\n"), word = (lines[0] ?? "").replace(/[^\p{L}]+/gu, " ").trim().split(" ")[0];
+  if (j.is_error || r.code !== 0) return { why: last(j.result) ?? "claude error", cost };
+  return { text: j.result.trim(), cost };
+}
+
+// Hasil reviewer: { ok: true|false, text, cost }, atau { ok: null, why } kalau review-nya gak jalan / jawabannya gak jelas.
+// Gak pernah menganggap lolos kalau gak ada kata LOLOS.
+export function parseReview(r) {
+  const { text: full, why, cost } = claudeResult(r);
+  if (why) return cost === undefined ? { ok: null, why } : { ok: null, why, cost };
+  const lines = full.split("\n"), word = (lines[0] ?? "").replace(/[^\p{L}]+/gu, " ").trim().split(" ")[0];
   const text = lines.slice(1).join("\n").trim();
   if (word === "LOLOS") return { ok: true, text, cost };
   if (word === "MASALAH" && text) return { ok: false, text: text.slice(0, 4000), cost };
-  return { ok: null, why: "jawaban reviewer gak jelas", text: j.result.trim().slice(0, 2000), cost };
+  return { ok: null, why: "jawaban reviewer gak jelas", text: full.slice(0, 2000), cost };
 }

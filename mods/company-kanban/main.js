@@ -4,7 +4,7 @@
 // Task juga bisa ditambah dari terminal: pixel-hq-task "judul" (pixel-hq-task.py / .ps1 di folder ini).
 // Gambar lampiran task disalin ke ~/.config/herdr-app/pixel-hq-kanban-img/; jalurnya ikut dikirim ke agent.
 // OPSI LAIN di form: CEK setelah kelar, batas biaya, bawa hasil task sebelumnya, worktree, jam mulai dan ulang,
-// REVIEW oleh Claude kedua, AGENT (Codex, dll.), serta template (disimpan di pixel-hq-kanban-templates.json). NOTIF HP di atas: alamat ntfy/Discord/Slack/Telegram.
+// SISA KUOTA, ADU dua agent, REVIEW oleh Claude kedua, AGENT (Codex, dll.), serta template (disimpan di pixel-hq-kanban-templates.json). NOTIF HP di atas: alamat ntfy/Discord/Slack/Telegram.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, agents, shared, setShared, theme, appHome, readTextFile, writeTextFile, closeOverlay, props, pickFolder, pickFiles, notify, run, hc, window, knownAgents } from "herdr";
@@ -41,10 +41,11 @@ const COLS = [
 const RUNTIME = ["sentAt", "agent", "seen", "byTab", "oldPanes", "finishedAt", "preIdx", "prevSaved", "prevModel", "prevEffort", "tries", "failed", "failedAt", "overdue", "result", "resultWanted", "resultAt",
   "startedAt", "stopWanted", "stopped", "asking", "askingSince", "askedMs", "held", "noHold", "notifyDone", "cost", "tokens", "costStart", "tokStart",
   "checkWanted", "checking", "checkAt", "checkRounds", "checkOk", "checkLog", "idleAt", "fixAt", "overCost", "resultFrom", "choices", "diff", "git", "logged", "agentName", "ranModel",
-  "reviewing", "reviewSkip", "reviewRounds", "reviewOk", "reviewErr", "reviewLog", "reviewCost", "mergeWanted", "merging", "mergeNext", "mergeRounds", "mergeErr", "merged", "dropWanted"];
+  "reviewing", "reviewSkip", "reviewRounds", "reviewOk", "reviewErr", "reviewLog", "reviewCost", "mergeWanted", "merging", "mergeNext", "mergeRounds", "mergeErr", "merged", "dropWanted",
+  "answered", "fromSpare", "splitWanted", "plan", "planErr", "planCost", "prWanted", "prBusy", "prUrl", "prDraft", "prState", "prCi", "trashWanted", "trashTries", "trashed", "duelWon", "duelLost"];
 // Pilihan task yang boleh kosong; dibuang dulu tiap task disimpan dari form, lalu diisi lagi yang dipilih.
 const OPTIONAL = ["model", "effort", "priority", "limitMin", "limitStop", "after", "afterTitle", "target", "targetName",
-  "check", "review", "app", "appName", "costMax", "carry", "worktree", "atTime", "startAt", "repeat", "runNow", "images"];
+  "check", "review", "app", "appName", "costMax", "carry", "worktree", "atTime", "startAt", "repeat", "runNow", "images", "spare"];
 const IMG_DIR = "pixel-hq-kanban-img";
 const MAX_IMGS = 6;
 const imagesOf = (t) => (Array.isArray(t?.images) ? t.images.filter((x) => typeof x?.file === "string" && x.file) : []);
@@ -99,6 +100,19 @@ const sortedIn = (tasks, col) => {
   const l = tasks.filter((x) => x.column === col);
   return col === "done" ? l.sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0)) : l.sort(sortTasks);
 };
+// Rencana dari PECAH jadi task beneran. Pilihan task asalnya ikut (model, worktree, cek, ...); yang harus berurutan
+// disambung lewat SETELAH. Task lain yang tadinya nunggu task asal jadi nunggu task terakhir.
+function planTasks(t, column, now, id) {
+  const { plan, planErr, planCost, note, after, afterTitle, carry, target, targetName, duel, ...rest } = t;
+  const l = plan.map((p, i) => ({ ...rest, id: id(), title: p.title, detail: p.detail, column, created: now, order: now + i, ...(column === "doing" ? { startedAt: now, note: "Nunggu dikirim ke agent…" } : {}) }));
+  for (const x of l) if (!x.detail) delete x.detail;
+  plan.forEach((p, i) => {
+    const dep = p.after == null ? null : l[p.after];
+    if (dep) Object.assign(l[i], { after: dep.id, afterTitle: dep.title, carry: true });
+    else if (after) Object.assign(l[i], { after, afterTitle, ...(carry ? { carry } : {}) });
+  });
+  return l;
+}
 const newId = () => `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 
 // Baca, ubah, tulis. Kalau mesin kanban nulis di sela-selanya (writeTextFile menolak), baca ulang dan ulangi
@@ -151,6 +165,9 @@ export default class Kanban extends View {
     this.costOther = null; // batas biaya dari terminal yang gak ada di COSTS (mis. $1.50), dijaga waktu diedit
     this.carry = false;
     this.worktree = false;
+    this.spare = false; // jalan sendiri di hari terakhir sebelum kuota mingguan reset
+    this.duel = null;   // lawan di ADU: { app, appName, model, label }, atau null
+    this.sure = null;   // id task yang tombol BUANG-nya udah diklik sekali
     this.review = shared("pixel-hq.review") === true; // pilihan terakhir diingat, juga setelah Herdr ditutup
     this.app = null; // agent yang ngerjain: null = otomatis, atau { key, name } dari knownAgents()
     this.known = new Map(); // mesin ("" = komputer ini) -> { at, ok, list: agent yang terpasang di sana }
@@ -313,6 +330,8 @@ export default class Kanban extends View {
     const at = this.at.value().trim();
     if (at && !parseClock(at)) return `Jam "${at}" gak kebaca, pakai format 22:00.`;
     if (this.repeatIdx && !at) return "ULANG butuh JAM mulai.";
+    if (this.spare && at) return "Pilih salah satu: JAM mulai atau SISA KUOTA.";
+    if (this.duel && this.repeatIdx) return "ADU gak bisa dijadwalkan berulang.";
     return "";
   }
 
@@ -336,6 +355,7 @@ export default class Kanban extends View {
     const check = this.check.value().trim();
     if (check) f.check = check.slice(0, 500);
     if (this.worktree) f.worktree = true;
+    if (this.spare) f.spare = true;
     const at = parseClock(this.at.value());
     if (at) {
       const rep = REPEAT_KEYS[this.repeatIdx];
@@ -346,7 +366,14 @@ export default class Kanban extends View {
   }
 
   // Jam mulai dan bawa hasil cuma buat task itu; pilihan lain (model, cek, worktree, ...) tetap buat task berikutnya.
-  resetForm() { this.editing = null; this.title.set_value(""); this.detail.set_value(""); this.afterIdx = 0; this.imgs = []; this.dropped = []; this.carry = false; this.at.set_value(""); this.repeatIdx = 0; }
+  resetForm() { this.editing = null; this.title.set_value(""); this.detail.set_value(""); this.afterIdx = 0; this.imgs = []; this.dropped = []; this.carry = false; this.at.set_value(""); this.repeatIdx = 0; this.spare = false; this.duel = null; }
+
+  // Lawan yang bisa dipilih di ADU: agent lain yang terpasang, atau Claude dengan model lain.
+  rivals() {
+    const main = this.app?.key ?? "claude", model = this.modelIdx ? MODELS[this.modelIdx - 1] : null;
+    return [...this.appsIn(this.space()).filter((a) => a.key !== main && a.key !== "claude").map((a) => ({ app: a.key, appName: a.name, label: a.name })),
+      ...MODELS.filter((m) => main !== "claude" || m !== model).map((m) => ({ model: m, label: `Claude ${m}` }))];
+  }
 
   add(cx) {
     const sp = this.space();
@@ -356,9 +383,18 @@ export default class Kanban extends View {
     if (this.editing) return this.saveEdit(cx);
     const now = Date.now();
     const task = { id: newId(), ...this.formFields(sp), column: "todo", created: now, order: now };
-    if (task.startAt) task.note = task.repeat ? `Jadwal ${REPEATS[task.repeat]} ${task.atTime}` : `Mulai ${fmtWhen(task.startAt)}`;
+    if (task.spare) task.note = "Nunggu sisa kuota di hari terakhir sebelum reset mingguan";
+    const list = [task];
+    if (this.duel) {
+      const r = this.duel, g = task.id.slice(-4), mine = task.appName ?? `Claude${task.model ? ` ${task.model}` : ""}`;
+      const { app, appName, model, effort, ...rest } = task;
+      let id = newId(); while (id.slice(-4) === g) id = newId();
+      Object.assign(task, { worktree: true, duel: { g, vs: r.label } });
+      list.push({ ...rest, id, order: now + 1, worktree: true, duel: { g, vs: mine }, ...(r.app ? { app: r.app, appName: r.appName } : { model: r.model, ...(effort ? { effort } : {}) }) });
+    }
+    if (task.startAt) for (const task of list) task.note = task.repeat ? `Jadwal ${REPEATS[task.repeat]} ${task.atTime}` : `Mulai ${fmtWhen(task.startAt)}`;
     this.resetForm();
-    this.change((d) => d.tasks.push(task), cx);
+    this.change((d) => d.tasks.push(...list), cx);
   }
 
   // Isi form dari task atau template (pilihan yang gak ada lagi dilewati).
@@ -383,11 +419,12 @@ export default class Kanban extends View {
     this.carry = Boolean(task.carry);
     this.check.set_value(task.check ?? "");
     this.worktree = Boolean(task.worktree);
+    this.spare = Boolean(task.spare); this.duel = null;
     this.review = Boolean(task.review);
     this.app = task.app ? { key: task.app, name: task.appName ?? task.app } : null;
     this.at.set_value(task.atTime ?? "");
     this.repeatIdx = Math.max(0, REPEAT_KEYS.indexOf(task.repeat ?? ""));
-    if (task.check || task.costMax || task.carry || task.worktree || task.atTime) this.more = true;
+    if (task.check || task.costMax || task.carry || task.worktree || task.atTime || task.spare) this.more = true;
     return { si, ai };
   }
 
@@ -416,7 +453,7 @@ export default class Kanban extends View {
           const t = d.tasks.find((x) => x.id === id);
           if (!t) { result = "Task-nya udah dihapus, gak jadi diubah."; return; }
           if (t.column !== "todo" && !t.failed) { result = "Task-nya keburu jalan, gak jadi diubah."; return; }
-          for (const k of OPTIONAL) delete t[k];
+          for (const k of [...OPTIONAL, "plan", "planErr", "splitWanted"]) delete t[k];
           Object.assign(t, f);
           if (t.failed) t.note = "Diubah. Klik ULANGI buat kirim lagi.";
           else if (t.startAt) t.note = t.repeat ? `Jadwal ${REPEATS[t.repeat]} ${t.atTime}` : `Mulai ${fmtWhen(t.startAt)}`;
@@ -437,7 +474,7 @@ export default class Kanban extends View {
       t.column = column;
       for (const k of RUNTIME) delete t[k];
       delete t.restore; // perintah pemulihan yang belum terkirim ikut batal kalau task dipindah manual
-      if (column !== "todo") { delete t.startAt; delete t.atTime; delete t.repeat; delete t.runNow; } // dijalankan manual: jadwalnya batal
+      if (column !== "todo") { delete t.startAt; delete t.atTime; delete t.repeat; delete t.runNow; delete t.spare; } // dijalankan manual: jadwalnya batal
       t.note = column === "doing" ? "Nunggu dikirim ke agent…" : "";
       if (column === "doing") t.startedAt = Date.now();
     }, cx);
@@ -528,6 +565,46 @@ export default class Kanban extends View {
     }, cx);
   }
 
+  // Rencana dari PECAH: buang satu isinya, atau jadikan task.
+  dropPlan(id, i, cx) {
+    this.change((d) => {
+      const t = d.tasks.find((x) => x.id === id);
+      if (!t?.plan?.[i]) return;
+      // yang nunggu isi yang dibuang, jadi nunggu yang ditunggu isi itu
+      const up = t.plan[i].after;
+      t.plan = t.plan.filter((_, k) => k !== i).map((p) => { const a = p.after === i ? up : p.after; return { ...p, after: a == null ? null : a > i ? a - 1 : a }; });
+      if (!t.plan.length) { delete t.plan; t.note = ""; }
+    }, cx);
+  }
+  usePlan(id, column, cx) {
+    if (this.editing === id) this.resetForm();
+    this.change((d) => {
+      const at = d.tasks.findIndex((x) => x.id === id), t = d.tasks[at];
+      if (!t?.plan?.length || t.column !== "todo") return;
+      const l = planTasks(t, column, Date.now(), newId), last = l[l.length - 1];
+      d.tasks.splice(at, 1, ...l);
+      for (const x of d.tasks) if (x.after === id) { x.after = last.id; x.afterTitle = last.title; }
+    }, cx);
+  }
+
+  // ADU: hasil yang ini dipakai (digabung), lawannya berhenti dan nunggu kamu BUANG.
+  pickWinner(id, cx) {
+    this.change((d) => {
+      const t = d.tasks.find((x) => x.id === id);
+      if (!t?.duel || t.column !== "done" || !t.wtPath || t.merging) return;
+      t.mergeWanted = true; t.duelWon = true; t.note = "Menang adu, mau digabung…"; delete t.mergeErr;
+      for (const x of d.tasks) if (x !== t && x.duel?.g === t.duel.g) {
+        x.duelLost = true;
+        if (x.column === "doing" && !x.failed) { if (x.sentAt) x.stopWanted = true; else { x.column = "todo"; delete x.startedAt; x.note = "Lawannya udah menang, gak perlu dikerjain"; } }
+      }
+    }, cx);
+  }
+  trash(id, cx) {
+    if (this.sure !== id) { this.sure = id; this.say("Klik YAKIN BUANG? sekali lagi: folder worktree dan branch-nya dihapus, gak bisa dibalikin.", cx); return; }
+    this.sure = null;
+    this.flag(id, "trashWanted", (x) => x.wtPath && !x.merging && !x.mergeWanted && !x.prBusy && (x.column === "done" || x.failed), "Membuang worktree…", cx);
+  }
+
   // Task yang ditahan gara-gara Claude: kerjakan pakai agent lain.
   useApp(id, app, cx) {
     this.change((d) => {
@@ -598,7 +675,7 @@ export default class Kanban extends View {
   clearDone(cx) {
     let gone = [];
     this.change((d) => {
-      const keep = (x) => x.column !== "done" || x.restore?.length || x.mergeWanted || x.merging || x.dropWanted != null; // lagi digabung: jangan ditinggal setengah jalan
+      const keep = (x) => x.column !== "done" || x.restore?.length || x.mergeWanted || x.merging || x.dropWanted != null || x.prWanted || x.prBusy || x.trashWanted; // lagi digabung: jangan ditinggal setengah jalan
       gone = d.tasks.filter((x) => !keep(x)).flatMap((x) => imagesOf(x).map((g) => g.file));
       d.tasks = d.tasks.filter(keep);
     }, cx, (d) => unlinkAll(unused(gone, d.tasks)));
@@ -659,6 +736,7 @@ export default class Kanban extends View {
     const url = this.pushUrl.value().trim();
     if (url && !/^https?:\/\/\S+$/i.test(url)) { this.say("Alamat notifikasi harus mulai dengan https://", cx); return false; }
     setShared("pixel-hq.push", url ? { url, mode: this.pushMode } : null);
+    if (shared("pixel-hq.hp")?.code) setShared("pixel-hq.hp", { ...shared("pixel-hq.hp"), mode: this.pushMode });
     if (!quiet) this.say(url ? `Notifikasi HP nyala (${this.pushMode === "always" ? "selalu" : "kalau Herdr lagi gak kamu lihat"}).` : "Notifikasi HP mati.", cx);
     return Boolean(url);
   }
@@ -703,7 +781,7 @@ export default class Kanban extends View {
             const t = { ...src };
             for (const k of RUNTIME) delete t[k];
             delete t.restore; delete t.target; delete t.targetName; // alamat terminal beda di tiap komputer
-            delete t.wtPath; delete t.wtBranch; delete t.wtRepo; delete t.wtBase; delete t.runNow; // folder worktree juga
+            delete t.wtPath; delete t.wtBranch; delete t.wtRepo; delete t.wtBase; delete t.runNow; delete t.duel; // folder worktree juga
             if (t.images !== undefined) {
               const imgs = imagesOf(t).filter((x) => haveImg.has(x.file));
               if (imgs.length < (Array.isArray(t.images) ? t.images.length : 1)) t.note = `${t.note ? `${t.note}. ` : ""}Gambar lampiran gak ikut (file-nya gak ada di komputer ini)`;
@@ -784,7 +862,9 @@ export default class Kanban extends View {
     const checking = Boolean((task.checking || task.checkWanted) && !task.failed && task.column === "doing");
     const reviewing = Boolean(task.reviewing && !task.failed && task.column === "doing");
     const merging = Boolean(task.mergeWanted || task.merging || task.dropWanted != null);
-    const canMerge = task.column === "done" && Boolean(task.wtPath && task.wtBranch) && !task.merged && !merging;
+    const ownTree = Boolean(task.wtPath && task.wtBranch) && !task.merged && !merging && !task.prWanted && !task.prBusy && !task.trashWanted;
+    const canMerge = task.column === "done" && ownTree && !task.duelLost;
+    const plan = task.column === "todo" && Array.isArray(task.plan) ? task.plan : null;
     const others = held && !task.agent ? this.appsIn(spaces().find((s) => s.id === task.space)).filter((a) => a.key !== "claude" && a.key !== task.app).slice(0, 3) : [];
     const review = reviewText(task);
     const canStop = task.column === "doing" && Boolean(task.sentAt && task.agent) && !task.failed && !task.stopWanted && !asking;
@@ -822,6 +902,11 @@ export default class Kanban extends View {
         .when(Boolean(task.after), (el) => el.child(this.tag(`⛓ setelah: ${(dep?.title ?? task.afterTitle ?? "?").slice(0, 24)}${dep?.column === "done" ? " ✓" : ""}`, dep?.column === "done" ? "#a6e3a1" : "#89dceb")))
         .when(Boolean(task.after && task.carry), (el) => el.child(this.tag("↪ bawa hasil", "#89dceb")))
         .when(scheduled, (el) => el.child(this.tag(task.repeat ? `⟳ ${REPEATS[task.repeat]} ${task.atTime} · berikutnya ${fmtWhen(task.startAt)}` : `⏰ mulai ${fmtWhen(task.startAt)}`, "#f9e2af")))
+        .when(Boolean(task.spare), (el) => el.child(this.tag("◔ sisa kuota", "#f9e2af")))
+        .when(Boolean(task.fromSpare), (el) => el.child(this.tag("◔ pakai sisa kuota", t.dim)))
+        .when(Boolean(task.duel), (el) => el.child(this.tag(`adu lawan ${task.duel.vs}${task.duelWon ? " · menang" : task.duelLost ? " · kalah" : ""}`, task.duelLost ? t.dim : "#f5c2e7")))
+        .when(Boolean(task.prUrl), (el) => el.child(this.tag(task.prDraft ? "PR belum dibuat" : `PR${{ MERGED: " digabung ✓", CLOSED: " ditutup" }[task.prState] ?? { lolos: " · CI lolos", gagal: " · CI gagal", jalan: " · CI jalan" }[task.prCi] ?? ""}`,
+          task.prCi === "gagal" ? "#f38ba8" : task.prState === "MERGED" || task.prCi === "lolos" ? "#a6e3a1" : "#b4befe")))
         .when(Boolean(task.fromRepeat), (el) => el.child(this.tag("⟳ dari jadwal", t.dim)))
         .when(Boolean(dur), (el) => el.child(this.tag(`⏱ ${dur}${task.limitMin ? ` / ${task.limitMin} mnt` : ""}`, task.overdue ? "#f9b84a" : t.muted)))
         .when(Boolean(!dur && task.limitMin), (el) => el.child(this.tag(`batas ${task.limitMin} mnt${task.limitStop ? " ■" : ""}`, t.muted)))
@@ -831,7 +916,7 @@ export default class Kanban extends View {
         .when(Boolean(task.check), (el) => el.child(this.tag(`✓ cek: ${task.check.slice(0, 24)}${task.checkOk ? " · lolos" : task.checkRounds ? ` · gagal ${task.checkRounds}x` : ""}`, task.checkOk ? "#a6e3a1" : CHECK_COLOR)))
         .when(Boolean(task.review), (el) => el.child(this.tag(`◎ review${review ? ` · ${review}` : ""}${task.reviewCost ? ` · $${task.reviewCost.toFixed(2)}` : ""}`, task.reviewOk ? "#a6e3a1" : task.reviewErr ? "#fab387" : CHECK_COLOR)))
         .when(Boolean(task.app), (el) => el.child(this.tag(task.appName ?? task.app, "#f9b84a")))
-        .when(Boolean(task.worktree && !task.merged), (el) => el.child(this.tag(`⎇ ${task.wtBranch ?? "worktree baru"}`, "#b4befe")))
+        .when(Boolean(task.worktree && !task.merged && !task.trashed), (el) => el.child(this.tag(`⎇ ${task.wtBranch ?? "worktree baru"}`, "#b4befe")))
         .when(Boolean(task.merged), (el) => el.child(this.tag(`⎇ digabung ke ${task.merged} ✓`, "#a6e3a1")))
         .when(Boolean(diff), (el) => el.child(this.tag(diff, "#a6e3a1")))
         .when(task.source === "terminal", (el) => el.child(this.tag("⌨ terminal", t.dim)))
@@ -846,6 +931,17 @@ export default class Kanban extends View {
       .when(Boolean(task.reviewLog), (el) => el.child(this.fold(`review-${task.id}`, task.reviewOk ? "CATATAN REVIEW" : "TEMUAN REVIEW",
         task.reviewOk ? "#a6e3a1" : CHECK_COLOR, task.reviewLog, "Klik buat lihat review lengkap")))
       .when(Boolean(answerRow), (el) => el.child(answerRow))
+      .when(Boolean(plan), (el) => el.child(v_flex().gap(4).p(7).bg(t.background).rounded(4)
+        .child(div().text_size(9.5).font_bold().text_color("#cba6f7").child(`RENCANA DARI CLAUDE${task.planCost ? ` · $${task.planCost.toFixed(2)}` : ""}`))
+        .children(plan.map((p, n) => h_flex().gap(5).items_start()
+          .child(v_flex().flex_1().min_w(0)
+            .child(div().text_size(11).text_color(t.foreground).child(`${n + 1}. ${p.title}${p.after == null ? "" : ` (setelah ${p.after + 1})`}`))
+            .when(Boolean(p.detail), (el) => el.child(div().text_size(10).text_color(t.muted).child(p.detail.length > 160 ? `${p.detail.slice(0, 159)}…` : p.detail))))
+          .child(this.btn(`rx-${task.id}-${n}`, "×", "#f38ba8", (cx) => this.dropPlan(task.id, n, cx), "Buang yang ini dari rencana"))))
+        .child(h_flex().gap(4).flex_wrap()
+          .child(this.btn(`rm-${task.id}`, `MASUKKAN ${plan.length} TASK`, "#89b4fa", (cx) => this.usePlan(task.id, "todo", cx), "Ganti kartu ini dengan task-task di atas, di Antrean. Pilihan kartu ini (model, worktree, cek, dll.) ikut."))
+          .child(this.btn(`rk-${task.id}`, "KERJAKAN SEMUA ▶", "#f9b84a", (cx) => this.usePlan(task.id, "doing", cx), "Sama, tapi langsung dikerjakan. Yang harus berurutan nunggu task sebelumnya."))
+          .child(this.btn(`rb-${task.id}`, "BUANG RENCANA", t.muted, (cx) => this.change((d) => { const x = d.tasks.find((y) => y.id === task.id); if (x) { delete x.plan; x.note = ""; } }, cx), "Kartunya tetap, rencananya dibuang")))))
       .child(h_flex().gap(4).flex_wrap()
         .when(i > 0, (el) => el.child(this.btn(`l-${task.id}`, "◀", t.muted, (cx) => this.move(task.id, COLS[i - 1].id, cx), `Pindah ke ${COLS[i - 1].label.toLowerCase()}`)))
         .when(repeating, (el) => el.child(this.btn(`run-${task.id}`, "JALANKAN ▶", "#f9b84a", (cx) => this.runNow(task.id, cx), "Jalankan salinan task ini sekarang. Jadwalnya tetap di Antrean.")))
@@ -859,13 +955,24 @@ export default class Kanban extends View {
         .when(held, (el) => el.child(this.btn(`h-${task.id}`, "KIRIM AJA", "#94e2d5", (cx) => this.sendAnyway(task.id, cx), "Kirim sekarang walau lagi ditahan (usage hampir habis, atau stafnya lagi nanya)")))
         .children(others.map((a) => this.btn(`pakai-${a.key}-${task.id}`, `PAKAI ${a.name.toUpperCase()}`, "#f9b84a", (cx) => this.useApp(task.id, a, cx), `Kerjakan task ini pakai ${a.name}, gak usah nunggu Claude`)))
         .when(reviewing && !task.reviewSkip, (el) => el.child(this.btn(`rv-${task.id}`, "LEWATI REVIEW", CHECK_COLOR, (cx) => this.flag(task.id, "reviewSkip", (x) => x.reviewing, "Review dilewati…", cx), "Gak usah nunggu review: task langsung masuk Selesai")))
-        .when(canMerge, (el) => el.child(this.btn(`gb-${task.id}`, `GABUNG${task.wtBase ? ` → ${task.wtBase.slice(0, 20)}` : ""}`, "#a6e3a1",
+        .when(task.column === "todo" && !repeating && !plan && !task.splitWanted, (el) => el.child(this.btn(`pc-${task.id}`, "PECAH", "#cba6f7",
+          (cx) => this.flag(task.id, "splitWanted", (x) => x.column === "todo" && !x.repeat, "Mau dipecah Claude…", cx), "Claude membaca kode di folder space ini lalu memecah task ini jadi beberapa task kecil. Hasilnya kamu periksa dulu. Nambah pemakaian Claude.")))
+        .when(Boolean(task.splitWanted), (el) => el.child(this.btn(`pb-${task.id}`, "BATAL PECAH", t.muted, (cx) => this.change((d) => { const x = d.tasks.find((y) => y.id === task.id); if (x) { delete x.splitWanted; x.note = ""; } }, cx), "Gak jadi dipecah")))
+        .when(canMerge && Boolean(task.duel && !task.duelWon), (el) => el.child(this.btn(`mn-${task.id}`, "PILIH INI ✓", "#f5c2e7", (cx) => this.pickWinner(task.id, cx),
+          `Pakai hasil ini: digabung ke ${task.wtBase ?? "branch utama"}, dan lawannya berhenti. Bandingkan dulu lewat DIFF.`)))
+        .when(canMerge && !(task.duel && !task.duelWon), (el) => el.child(this.btn(`gb-${task.id}`, `GABUNG${task.wtBase ? ` → ${task.wtBase.slice(0, 20)}` : ""}`, "#a6e3a1",
           (cx) => this.flag(task.id, "mergeWanted", (x) => x.column === "done" && x.wtPath && !x.merging, "Mau digabung…", cx),
           `Gabungkan ${task.wtBranch} ke ${task.wtBase ?? "branch yang lagi aktif di repo utama"}. Perubahan yang belum di-commit di worktree di-commit dulu. Setelah kegabung, tab agent, folder worktree, dan branch-nya dihapus. Kalau bentrok, repo utama gak disentuh dan agent disuruh membereskan.`)))
+        .when(canMerge && Boolean(task.wtBase) && !task.prUrl, (el) => el.child(this.btn(`pr-${task.id}`, "BUAT PR", "#b4befe",
+          (cx) => this.flag(task.id, "prWanted", (x) => x.column === "done" && x.wtPath && !x.merging && !x.mergeWanted, "Mau dibuatkan PR…", cx),
+          `Commit sisa perubahan, push ${task.wtBranch} ke origin, lalu buka pull request ke ${task.wtBase} (lewat gh, atau halaman GitHub/GitLab kalau gh gak ada).`)))
+        .when(Boolean(task.prUrl), (el) => el.child(this.btn(`po-${task.id}`, "BUKA PR ▸", "#b4befe", (cx) => cx.open_url(task.prUrl), task.prUrl)))
         .when(Boolean(task.git?.base) && (task.column === "done" || Boolean(task.failed)), (el) => el.child(this.btn(`diff-${task.id}`, "DIFF ▸", "#a6e3a1", (cx) => this.openDiff(task, cx),
           "Buka tab baru berisi perubahan file sejak task ini dikirim (git diff)")))
         .when(Boolean(task.wtPath && !merging), (el) => el.child(this.btn(`wt-${task.id}`, "FOLDER ▸", "#b4befe", (cx) => this.openTab(task, task.wtBranch ?? task.title, task.wtPath, null, cx),
           `Buka terminal di worktree task ini (${task.wtBranch ?? ""})`)))
+        .when(ownTree && (task.column === "done" || Boolean(task.failed)), (el) => el.child(this.btn(`bg-${task.id}`, this.sure === task.id ? "YAKIN BUANG?" : "BUANG", "#f38ba8", (cx) => this.trash(task.id, cx),
+          `Hasilnya gak dipakai: tutup tab agent-nya, hapus folder worktree dan branch ${task.wtBranch}, walau belum digabung.`)))
         .when(Boolean(task.failed) || task.column === "done", (el) => el.child(this.btn(`u-${task.id}`, "ULANGI ↻", "#f38ba8", (cx) => this.retry(task.id, cx), "Kirim ulang task ini ke agent")))
         .when(canEdit && !editing, (el) => el.child(this.btn(`e-${task.id}`, "EDIT", "#89b4fa", (cx) => this.startEdit(task, cx), "Ubah judul, detail, dan pilihan task ini di form atas")))
         .when(canUp, (el) => el.child(this.btn(`up-${task.id}`, "▲", t.muted, (cx) => this.nudge(task.id, -1, cx), "Naikkan urutan")))
@@ -873,6 +980,22 @@ export default class Kanban extends View {
         .when(task.column !== "done", (el) => el.child(this.btn(`p-${task.id}`, "PRIO", PRI_COLOR[task.priority ?? "normal"] ?? t.muted, (cx) => this.cyclePriority(task.id, cx), "Ganti prioritas: normal → tinggi → rendah")))
         .child(div().flex_1())
         .child(this.btn(`x-${task.id}`, "HAPUS", "#f38ba8", (cx) => this.remove(task.id, cx), task.wtPath ? "Hapus task (worktree dan branch-nya gak dihapus)" : "Hapus task")));
+  }
+
+  // Aplikasi HP: kode hubungnya dibuat mesin kanban (company-status/hp.js), di sini cuma ditampilkan.
+  hpRow() {
+    const t = theme(), cur = shared("pixel-hq.hp"), st = shared("pixel-hq.hp-status") ?? {}, code = cur?.code;
+    const link = (cx) => { setShared("pixel-hq.hp-status", null); setShared("pixel-hq.hp", { code: "baru", mode: this.pushMode }); this.say("Kode hubung dibuat sebentar lagi.", cx); };
+    const status = !code ? "Mati" : st.err ? st.err : !st.online ? "Nyambung ke server…" : st.seen ? `Nyala · HP terakhir ngirim ${fmtWhen(st.seen)}` : "Nyala · nunggu HP pertama kali nyambung";
+    return v_flex().gap(6).p(8).bg(t.background).rounded(6)
+      .child(h_flex().gap(6).items_center().flex_wrap()
+        .child(div().text_size(10.5).font_bold().text_color("#94e2d5").child("APLIKASI HP"))
+        .when(Boolean(code) && code !== "baru", (el) => el.child(div().px(8).h(24).flex().items_center().bg(t.surface).rounded(4).text_size(12.5).font_bold().text_color(t.foreground).child(code))
+          .child(this.btn("hp-salin", "SALIN", "#89dceb", (cx) => { cx.write_to_clipboard(code); this.say("Kode disalin. Jangan dibagikan: yang punya kode ini bisa membaca papan dan menjawab agent.", cx); }, "Salin kode hubung")))
+        .when(!code, (el) => el.child(this.btn("hp-hubung", "HUBUNGKAN HP", "#a6e3a1", link, "Buat kode hubung buat diketik di aplikasi Pixel HQ di HP Android")))
+        .when(Boolean(code), (el) => el.child(this.btn("hp-putus", "PUTUSKAN", "#f38ba8", (cx) => { setShared("pixel-hq.hp", null); setShared("pixel-hq.hp-status", null); this.say("HP diputus. Kode yang lama gak berlaku lagi.", cx); }, "Matikan. Kode yang lama gak berlaku lagi; hubungkan lagi = kode baru")))
+        .child(div().text_size(10).text_color(st.err ? "#f38ba8" : t.dim).child(status)))
+      .child(div().text_size(10).text_color(t.dim).child("Lihat papan, jawab pertanyaan staf, STOP, dan KELAR dari HP Android. Pasang android/dist/pixel-hq-hp.apk dari repo ini, lalu ketik kodenya. Lewat ntfy.sh, isinya dienkripsi. KIRIM di bawah juga menentukan kapan HP bunyi."));
   }
 
   pushRow(compact) {
@@ -900,13 +1023,13 @@ export default class Kanban extends View {
   render() {
     const t = theme(), sp = this.space(), overlay = props()?.overlay;
     const compact = !overlay;
-    const pushOn = Boolean(shared("pixel-hq.push")?.url);
+    const pushOn = Boolean(shared("pixel-hq.push")?.url || shared("pixel-hq.hp")?.code);
     const header = h_flex().items_center().gap(6)
       .child(div().flex_1().text_size(13).font_bold().text_color("#b4befe").child(compact ? "KANBAN" : "KANBAN · TUGAS BUAT AGENT"))
       .child(this.btn("rekap", "REKAP", t.muted, () => { setShared("pixel-hq.usage-tab", "rekap"); this.closeSelf(); run("mod.open", { name: "company-usage" }); },
         "Rekap task: berapa yang kelar dan gagal, biaya, dan durasi per hari, per staf, dan per model"))
       .child(this.btn("hp", pushOn ? "HP ●" : "HP", pushOn ? "#a6e3a1" : t.muted, (cx) => { this.pushOpen = !this.pushOpen; cx.notify(); },
-        "Notifikasi ke HP (ntfy, Discord, Slack, Telegram) waktu task kelar, nanya balik, atau gagal"))
+        "Aplikasi HP (jawab agent dari HP), dan notifikasi lewat ntfy, Discord, Slack, atau Telegram"))
       .child(this.btn("ekspor", "EKSPOR", t.muted, (cx) => this.exportBoard(cx), "Simpan papan ke file JSON (buat impor lagi) dan Markdown (buat dibaca)"))
       .child(this.btn("impor", "IMPOR", t.muted, (cx) => this.importBoard(cx), "Ambil task dari file ekspor JSON. Task yang udah ada gak didobel; yang tadinya jalan masuk antrean."))
       .when(!compact, (el) => el.child(this.btn("tutup", "TUTUP (ESC)", t.muted, () => overlay && closeOverlay(overlay), "Tutup papan")));
@@ -948,20 +1071,25 @@ export default class Kanban extends View {
       .text_color(n ? "#94e2d5" : t.muted).hover((st) => st.bg(t.hover))
       .tooltip(`Lampirkan gambar ke task (maksimal ${MAX_IMGS}): pilih file, tempel gambar (Ctrl+V di kolom judul atau detail), atau seret file gambar ke form. Jalur file-nya ikut dikirim ke agent bersama task.`)
       .on_click((_e, cx) => this.pickImages(cx)).child(n ? `GAMBAR: ${n} +` : "+ GAMBAR");
-    const extras = Boolean(this.check.value().trim() || cost || this.carry || this.worktree || this.at.value().trim() || this.repeatIdx);
+    const extras = Boolean(this.check.value().trim() || cost || this.carry || this.worktree || this.at.value().trim() || this.repeatIdx || this.spare || this.duel);
     const moreBtn = cyc("opsi-lain", `OPSI LAIN ${this.more ? "▴" : "▾"}`, this.more || extras,
-      "CEK setelah kelar, batas biaya, bawa hasil task sebelumnya, worktree, jam mulai dan ulang, dan template", () => { this.more = !this.more; }, "#94e2d5");
+      "CEK setelah kelar, batas biaya, bawa hasil task sebelumnya, worktree, jam mulai dan ulang, sisa kuota, adu dua agent, dan template", () => { this.more = !this.more; }, "#94e2d5");
     const costBtn = cyc("pilih-biaya", `BIAYA MAKS: ${cost ? fmtUsd(cost) : "tanpa"} ▾`, cost,
       "Batas biaya task ini (dari biaya sesi staf). Lewat batas = notifikasi, atau agent dihentikan kalau LEWAT BATAS = hentikan.", () => { this.costIdx = (this.costIdx + 1) % COSTS.length; this.costOther = null; }, "#f9b84a");
     const carryBtn = cyc("pilih-bawa", `BAWA HASIL: ${this.carry ? "ya" : "gak"} ▾`, this.carry,
       "Hasil task yang dipilih di SETELAH ditempel di bawah task ini waktu dikirim ke agent.", (cx) => { if (!dep) { this.say("Pilih dulu task di SETELAH.", cx); return; } this.carry = !this.carry; }, "#89dceb");
-    const wtBtn = cyc("pilih-worktree", `WORKTREE: ${this.worktree ? "ya" : "gak"} ▾`, this.worktree,
+    const wtBtn = cyc("pilih-worktree", `WORKTREE: ${this.worktree || this.duel ? "ya" : "gak"} ▾`, this.worktree || this.duel,
       "Ya = task dikerjain agent baru di git worktree dan branch sendiri (kanban/<judul>), jadi gak nabrak task lain di repo yang sama. Folder space-nya harus repo git.", () => { this.worktree = !this.worktree; }, "#b4befe");
     const reviewBtn = cyc("pilih-review", `REVIEW: ${this.review ? "nyala" : "mati"} ▾`, this.review,
       "Nyala = setelah agent selesai (dan CEK lolos), Claude kedua membaca diff-nya dan mencari bug. Temuannya dikirim balik ke agent, paling banyak 2x. Butuh repo git, dan nambah pemakaian Claude. Pilihan terakhirmu diingat.",
       () => { this.review = !this.review; setShared("pixel-hq.review", this.review); }, CHECK_COLOR);
     const repeatBtn = cyc("pilih-ulang", `ULANG: ${this.repeatIdx ? REPEATS[REPEAT_KEYS[this.repeatIdx]] : "sekali"} ▾`, this.repeatIdx,
       "Sekali = task masuk Antrean dan jalan sendiri di JAM itu. Tiap hari / hari kerja = jadi jadwal: tiap jam itu salinannya dijalankan.", () => { this.repeatIdx = (this.repeatIdx + 1) % REPEAT_KEYS.length; }, "#f9e2af");
+    const spareBtn = cyc("pilih-sisa", `SISA KUOTA: ${this.spare ? "ya" : "gak"} ▾`, this.spare,
+      "Ya = task nunggu di Antrean, lalu jalan sendiri di 24 jam terakhir sebelum kuota mingguan Claude reset, kalau kuotanya masih di bawah 85%. Satu-satu, dan berhenti dulu kalau sesi 5 jam lewat 70%.", () => { this.spare = !this.spare; }, "#f9e2af");
+    const duelBtn = this.editing ? null : cyc("pilih-adu", `ADU: ${this.duel ? `lawan ${this.duel.label}` : "gak"} ▾`, this.duel,
+      "Dua agent ngerjain task yang sama, masing-masing di worktree sendiri. Setelah kelar, bandingkan DIFF-nya, PILIH INI buat yang menang, BUANG yang kalah. Pemakaiannya dobel.",
+      () => { const l = [null, ...this.rivals()]; this.duel = l[(l.findIndex((x) => x?.label === this.duel?.label) + 1) % l.length]; }, "#f5c2e7");
     const tp = this.templates[this.tplIdx - 1];
     const tplBtn = cyc("pilih-template", `TEMPLATE: ${tp ? tp.name.slice(0, 18) : "-"} ▾`, tp,
       "Isi form dari template yang disimpan. Klik buat ganti ke template berikutnya.", (cx) => this.nextTemplate(cx), "#94e2d5");
@@ -977,10 +1105,11 @@ export default class Kanban extends View {
       ? v_flex().gap(6).child(field(this.check))
         .child(h_flex().gap(6).child(costBtn).child(wtBtn))
         .child(h_flex().gap(6).child(field(this.at, 120)).child(repeatBtn))
+        .child(h_flex().gap(6).flex_wrap().child(spareBtn).when(Boolean(duelBtn), (el) => el.child(duelBtn)))
         .when(this.afterIdx > 0, (el) => el.child(h_flex().gap(6).child(carryBtn)))
         .child(h_flex().gap(6).flex_wrap().child(tplBtn).child(saveTplBtn).when(Boolean(tp), (el) => el.child(delTplBtn)))
       : v_flex().gap(6)
-        .child(h_flex().gap(6).items_center().flex_wrap().child(field(this.check, 260)).child(costBtn).when(this.afterIdx > 0, (el) => el.child(carryBtn)).child(wtBtn).child(field(this.at, 130)).child(repeatBtn))
+        .child(h_flex().gap(6).items_center().flex_wrap().child(field(this.check, 260)).child(costBtn).when(this.afterIdx > 0, (el) => el.child(carryBtn)).child(wtBtn).child(field(this.at, 130)).child(repeatBtn).child(spareBtn).when(Boolean(duelBtn), (el) => el.child(duelBtn)))
         .child(h_flex().gap(6).items_center().flex_wrap().child(tplBtn).child(saveTplBtn).when(Boolean(tp), (el) => el.child(delTplBtn)));
     const form = compact
       ? v_flex().gap(6).child(field(this.title)).child(field(this.detail))
@@ -1022,7 +1151,7 @@ export default class Kanban extends View {
       : h_flex().flex_1().min_h(0).items_stretch().gap(10).children(COLS.map((c) => column(c, true)));
     const root = v_flex().size_full().bg(t.chrome).p(compact ? 10 : 14).gap(compact ? 8 : 12).font_family(MONO).text_color(t.foreground);
     return (compact ? root : root.border_1().border_color(t.border).rounded(10)).child(header)
-      .when(this.pushOpen, (el) => el.child(this.pushRow(compact)))
+      .when(this.pushOpen, (el) => el.child(this.hpRow()).child(this.pushRow(compact)))
       .child(formBox)
       .when(Boolean(this.msg), (el) => el.child(div().text_size(11).text_color("#a6e3a1").child(this.msg)))
       .child(body);

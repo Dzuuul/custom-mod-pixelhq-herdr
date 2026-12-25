@@ -1,4 +1,5 @@
 // Pengganti modul "herdr" buat tes JS mod di gjs: tests/run-js.sh menyalin mod ke folder sementara dengan import "herdr" diganti ke file ini.
+import GLib from "gi://GLib";
 export const M = {
   files: new Map(),
   agents: [],
@@ -74,4 +75,34 @@ export const fsMock = {
   async unlink(p) { if (!fsMock.files.delete(p)) throw new Error(`ENOENT ${p}`); },
   async mkdir() {},
   async exists(p) { return fsMock.files.has(p); },
+};
+
+// crypto, websocket, fetch, dan Buffer tiruan buat company-status/hp.js. Server ntfy tiruannya: M.ntfy (daftar pesan per topik).
+const bufEnc = { hex: (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join(""), base64: (b) => (b.length ? GLib.base64_encode(b) : ""), utf8: (b) => new TextDecoder().decode(b) };
+const wrap = (u8) => { const b = new Uint8Array(u8); b.toString = (enc = "utf8") => bufEnc[enc](b); return b; };
+globalThis.Buffer ??= { from: (x, enc) => wrap(typeof x !== "string" ? x : enc === "base64" ? (x ? GLib.base64_decode(x) : []) : new TextEncoder().encode(x)) };
+export const createHash = () => {
+  const h = GLib.Checksum.new(GLib.ChecksumType.SHA256);
+  return { update(d) { const b = typeof d === "string" ? new TextEncoder().encode(d) : Uint8Array.from(d); if (b.length) h.update(b); return this; },
+    digest() { const s = h.get_string(); return wrap(s.match(/../g).map((x) => parseInt(x, 16))); } };
+};
+export const randomBytes = (n) => wrap(Array.from({ length: n }, () => Math.floor(Math.random() * 256)));
+M.ntfy = []; M.fetches = []; M.fetchStatus = 200; M.sockets = [];
+export const ntfyPost = (topic, message) => { const m = { id: `m${M.ntfy.length + 1}`, event: "message", topic, message }; M.ntfy.push(m); for (const s of M.sockets) if (s.topic === topic) s.push(m); return m; };
+globalThis.fetch = async (url, o) => {
+  M.fetches.push([url, o]);
+  if (M.fetchStatus === 200) ntfyPost(url.split("/").pop(), o.body);
+  return { status: M.fetchStatus, ok: M.fetchStatus === 200, text: async () => "" };
+};
+export const WebSocket = {
+  async connect(url) {
+    if (M.wsFail) throw new Error("gak nyambung");
+    const [, topic, since] = /\/(\w+)\/ws\?since=(\w+)$/.exec(url), q = [{ event: "open", topic }], wait = [];
+    const l = M.ntfy.filter((m) => m.topic === topic), i = l.findIndex((m) => m.id === since);
+    q.push(...l.slice(i + 1));
+    const s = { url, topic, closed: false, push(m) { const w = wait.shift(); if (w) w(JSON.stringify(m)); else q.push(m); },
+      read: () => (q.length ? Promise.resolve(JSON.stringify(q.shift())) : new Promise((r) => wait.push(r))), async close() { s.closed = true; M.sockets = M.sockets.filter((x) => x !== s); } };
+    M.sockets.push(s);
+    return s;
+  },
 };
