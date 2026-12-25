@@ -169,10 +169,11 @@ const busy = (t) => t.mergeWanted || t.merging || t.dropWanted != null || t.prWa
 export function actionsOf(t) {
   if (t.column === "todo") return t.repeat || t.splitWanted || t.plan?.length ? ["hapus"] : ["kerjakan", "hapus"];
   if (t.column === "doing") return t.failed ? ["ulang"] : [];
-  if (!t.wtPath || !t.wtBranch || t.merged || t.duelLost || (t.duel && !t.duelWon) || busy(t)) return [];
-  return t.wtBase && !t.prUrl ? ["gabung", "pr"] : ["gabung"];
+  const fix = t.sentAt && !t.merged && !t.duelLost && !t.trashed && !t.prUrl && !t.resultWanted && !busy(t) ? ["koreksi"] : [];
+  if (!t.wtPath || !t.wtBranch || t.merged || t.duelLost || (t.duel && !t.duelWon) || busy(t)) return fix;
+  return [...(t.wtBase && !t.prUrl ? ["gabung", "pr"] : ["gabung"]), ...fix];
 }
-const LETTER = { kerjakan: "k", hapus: "h", ulang: "u", gabung: "g", pr: "p" };
+const LETTER = { kerjakan: "k", hapus: "h", ulang: "u", gabung: "g", pr: "p", koreksi: "c" };
 const RANK = { nanya: 0, gagal: 1, stop: 2, jalan: 3, cek: 4, tahan: 5, tunggu: 6, antre: 7, kelar: 8 };
 // Nama folder terakhir dari sebuah path; folder home jadi "~".
 export const leafOf = (path) => {
@@ -266,6 +267,15 @@ export function filesOf(id, files, reply, now) {
   out.d.m = files.length - out.d.l.length;
   return out;
 }
+// Proyek yang pernah dikerjakan (daftar TIM di kantor): [nama folder, path, distro WSL atau null, judul sesi terakhir, 1 = lagi kebuka].
+export function projectsOf(team, live, reply, now) {
+  const out = { v: 3, at: now, id: reply, d: { l: [] } };
+  for (const e of team) {
+    out.d.l.push([cut(e.folder, 40), e.cwd, e.distro ?? null, cut(e.title, 60), live(e) ? 1 : 0]);
+    if (sizeOf(out) > MAX_PLAIN) { out.d.l.pop(); break; }
+  }
+  return out;
+}
 // Potongan diff satu file mulai baris ke-from. n = baris berikutnya, 0 = habis.
 export function pieceOf(id, path, text, from, reply, now) {
   const lines = text.split("\n").map((l) => cut(l.replace(/\t/g, "  "), 400)), out = { v: 3, at: now, id: reply, d: { i: id, f: path, o: from, t: "", n: 99999 } };
@@ -276,7 +286,7 @@ export function pieceOf(id, path, text, from, reply, now) {
 }
 
 // Perintah yang menyalakan agent, menghapus, atau mengubah repo: cuma berlaku sekali (id-nya diingat) dan selama FRESH_MS.
-export const FRESH = ["baru", "kerjakan", "hapus", "ulang", "gabung", "pr"];
+export const FRESH = ["baru", "kerjakan", "hapus", "ulang", "gabung", "pr", "koreksi"];
 export const FRESH_MS = 86400000;
 // Perintah ke terminal staf: juga cuma sekali, dan cuma selama ini (izin yang telat bisa kena dialog lain yang isinya sama).
 export const STAFF_MS = 600000;
@@ -299,18 +309,20 @@ export function parseCommand(text) {
   }
   if (x.c === "templat" && typeof x.x === "string") return { id: x.id, c: "templat", x: x.x };
   if (x.c === "staf" && typeof x.i === "string") return { id: x.id, c: "staf", i: x.i };
+  if (x.c === "proyek") return { id: x.id, c: "proyek" };
+  if (x.c === "buka") return typeof x.x === "string" && typeof x.a === "number" ? { id: x.id, c: "buka", x: x.x, g: typeof x.g === "string" ? x.g : null, r: x.r === 1, a: x.a } : null;
   if (x.c === "henti") return typeof x.i === "string" && typeof x.a === "number" ? { id: x.id, c: "henti", i: x.i, a: x.a } : null;
   if (x.c === "diff") return typeof x.i === "string" ? { id: x.id, c: "diff", i: x.i, ...(typeof x.x === "string" && x.x ? { x: x.x, n: Number.isInteger(x.n) && x.n > 0 ? x.n : 0 } : {}) } : null;
   if (x.c === "pesan" || x.c === "pilih") {
     const say = clean(x.x, 2000);
     if (typeof x.i !== "string" || !/^[0-9a-f]{16}$/.test(x.k) || typeof x.a !== "number" || (x.c === "pesan" ? !say : !(Number.isInteger(x.n) && x.n > 0 && x.n < 10))) return null;
-    return { id: x.id, c: x.c, i: x.i, k: x.k, a: x.a, x: say, ...(x.c === "pilih" ? { n: x.n } : {}) };
+    return { id: x.id, c: x.c, i: x.i, k: x.k, a: x.a, x: say, ...(x.c === "pilih" ? { n: x.n } : {}), ...(x.r === 1 ? { r: 1 } : {}) };
   }
   if (x.c === "lihat" && typeof x.i === "string") return { id: x.id, c: "lihat", i: x.i };
   if (!["jawab", "kelar", "stop", ...FRESH].includes(x.c) || typeof x.i !== "string" || typeof x.k !== "number") return null;
-  const text2 = x.c === "jawab" ? clean(x.x, 2000) : "";
-  if (x.c === "jawab" && !text2) return null;
-  return { id: x.id, c: x.c, i: x.i, k: x.k, x: text2, ...(FRESH.includes(x.c) ? { a: x.a } : {}) };
+  const says = x.c === "jawab" || x.c === "koreksi", text2 = says ? clean(x.x, 2000) : "";
+  if (says && !text2) return null;
+  return { id: x.id, c: x.c, i: x.i, k: x.k, x: text2, ...(FRESH.includes(x.c) ? { a: x.a } : {}), ...(x.c === "koreksi" ? { f: clean(x.f, 300) } : {}) };
 }
 
 // ---- Sambungannya. Dipakai mesin kanban: sync() tiap putaran, take() ambil perintah, publish() kirim papan.

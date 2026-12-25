@@ -99,7 +99,7 @@ const labels = (d) => d.options.map((o) => o.label).join("|");
   const typed = () => M.calls.filter((a) => a[0] === "keys" || a[0] === "send").map((a) => a.join(" "));
   await tick();
   const first = phone()[0];
-  ok(first.x === 34 && json(first.y) === '["Rapikan"]' && first.f[0][4] === "t1", `papan: ${json([first.x, first.y, first.f])}`);
+  ok(first.x === 35 && json(first.y) === '["Rapikan"]' && first.f[0][4] === "t1", `papan: ${json([first.x, first.y, first.f])}`);
 
   let v = cmd({ c: "staf", i: "t1" }); await tick(); let d = reply(v);
   // folder kerja: label statusline duluan, lalu panel; pindah folder gak langsung menghabiskan jatah pesan

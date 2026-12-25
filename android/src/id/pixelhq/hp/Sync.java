@@ -251,14 +251,7 @@ public final class Sync extends Service {
         Widget.draw(this);
         NotificationManager nm = getSystemService(NotificationManager.class);
         for (JSONObject n : news) {
-            // kabar satu staf ("s"): ketuk = buka terminalnya. Kabar barunya menggantikan yang lama.
-            String who = n.optString("s");
-            boolean asks = "warning".equals(n.optString("l"));
-            if (!who.isEmpty()) {
-                nm.notify(asks ? "staf-nanya" : "staf-selesai", who.hashCode(), new Notification.Builder(this, asks ? ASK : FINISHED).setSmallIcon(R.drawable.kecil).setContentTitle(n.optString("t"))
-                    .setContentText(n.optString("b")).setStyle(new Notification.BigTextStyle().bigText(n.optString("b"))).setAutoCancel(true).setContentIntent(openAt(this, "staf/" + who)).build());
-                continue;
-            }
+            if (!n.optString("s").isEmpty()) { staffNote(this, n, null); continue; }
             nm.notify("kabar", n.toString().hashCode(), new Notification.Builder(this, NEWS).setSmallIcon(R.drawable.kecil).setContentTitle(n.optString("t"))
                 .setContentText(n.optString("b")).setStyle(new Notification.BigTextStyle().bigText(n.optString("b"))).setAutoCancel(true).setContentIntent(openApp(this)).build());
         }
@@ -283,6 +276,41 @@ public final class Sync extends Service {
         store.rung(rung);
     }
 
+    private static String tagOf(JSONObject n) { return "warning".equals(n.optString("l")) ? "staf-nanya" : "staf-selesai"; }
+    static void dropNote(Context c, JSONObject n) { c.getSystemService(NotificationManager.class).cancel(tagOf(n), n.optString("s").hashCode()); }
+
+    /**
+     * Kabar satu staf ("s"): ketuk = buka terminalnya, kabar barunya menggantikan yang lama. Kalau komputernya menyertakan "k",
+     * bisa dibalas langsung di sini. Izin gak pernah: itu lewat aplikasinya, pakai sidik jari. `problem`: balasan tadi gagal.
+     */
+    static void staffNote(Context c, JSONObject n, String problem) {
+        String who = n.optString("s"), tag = tagOf(n);
+        StringBuilder body = new StringBuilder(problem == null ? "" : problem + "\n\n").append(n.optString("b"));
+        JSONArray o = n.optJSONArray("o");
+        List<CharSequence> picks = new ArrayList<>();
+        for (int i = 0; o != null && i < o.length(); i++) {
+            JSONArray one = o.optJSONArray(i);
+            if (one.optInt(2) == 1) continue;
+            picks.add(one.optString(1));
+            body.append('\n').append(one.optInt(0)).append(". ").append(one.optString(1));
+        }
+        Notification.Builder b = new Notification.Builder(c, tag.equals("staf-nanya") ? ASK : FINISHED).setSmallIcon(R.drawable.kecil).setContentTitle(n.optString("t"))
+            .setContentText(problem == null ? n.optString("b") : problem).setStyle(new Notification.BigTextStyle().bigText(body)).setAutoCancel(true).setContentIntent(openAt(c, "staf/" + who));
+        if (!n.optString("k").isEmpty()) {
+            RemoteInput.Builder in = new RemoteInput.Builder("jawaban").setLabel(o == null ? "Balas" : "Jawab");
+            if (!picks.isEmpty()) in.setChoices(picks.toArray(new CharSequence[0]));
+            b.addAction(typed(c, o == null ? "Balas" : "Jawab", (tag + who).hashCode(), new Intent(c, Reply.class).putExtra("staf", n.toString()), in.build()));
+        }
+        c.getSystemService(NotificationManager.class).notify(tag, who.hashCode(), b.build());
+    }
+    /** Tombol notifikasi dengan kolom isian. RemoteInput diisi sistem, jadi PendingIntent-nya harus MUTABLE. */
+    private static Notification.Action typed(Context c, String label, int code, Intent to, RemoteInput in) {
+        PendingIntent pi = PendingIntent.getBroadcast(c, code, to, PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
+        Notification.Action.Builder act = new Notification.Action.Builder(null, label, pi).addRemoteInput(in);
+        if (Build.VERSION.SDK_INT >= 31) act.setAuthenticationRequired(true); // HP terkunci: buka kunci dulu
+        return act.build();
+    }
+
     /** Notifikasi pertanyaan staf dengan kolom jawaban. `problem`: jawaban tadi gagal, ditampilkan di atasnya. */
     static void ask(Context c, JSONObject card, String problem) {
         String key = Store.key(card), question = card.optString("q");
@@ -294,14 +322,10 @@ public final class Sync extends Service {
             for (int n = 0; n < l.length; n++) l[n] = ch.optString(n);
             in.setChoices(l);
         }
-        // RemoteInput diisi sistem, jadi PendingIntent-nya harus MUTABLE
-        PendingIntent pi = PendingIntent.getBroadcast(c, key.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
-        Notification.Action.Builder act = new Notification.Action.Builder(null, "Jawab", pi).addRemoteInput(in.build());
-        if (Build.VERSION.SDK_INT >= 31) act.setAuthenticationRequired(true); // HP terkunci: buka kunci dulu
         String body = problem == null ? question : problem + "\n\n" + question;
         c.getSystemService(NotificationManager.class).notify("nanya", key.hashCode(), new Notification.Builder(c, ASK).setSmallIcon(R.drawable.kecil)
             .setSubText(card.optString("d").isEmpty() ? null : card.optString("d")).setContentTitle(card.optString("a", "Staf") + " nanya: " + card.optString("t")).setContentText(body)
             .setStyle(new Notification.BigTextStyle().bigText(body)).setCategory(Notification.CATEGORY_MESSAGE).setContentIntent(openApp(c)).setAutoCancel(true)
-            .addAction(act.build()).build());
+            .addAction(typed(c, "Jawab", key.hashCode(), i, in.build())).build());
     }
 }

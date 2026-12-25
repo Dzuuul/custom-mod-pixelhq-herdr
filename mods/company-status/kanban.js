@@ -15,6 +15,7 @@
 // Versi 3.0: aplikasi HP (hp.js), PECAH satu tujuan jadi beberapa task (kanban-plan.js), SISA KUOTA, BUAT PR dan BUANG
 // worktree (kanban-git.js), level staf dan piala (level.js), dan worktree di WSL dari Herdr Windows.
 // Versi 3.2: kanban di aplikasi HP (tambah task, KERJAKAN, HAPUS, ULANGI, GABUNG, BUAT PR, detail kartu, kuota, staf).
+// Versi 3.5: buka proyek dari HP, minta perbaikan dari halaman perubahan kode, dan balas agent dari notifikasi.
 // Versi 3.4: hentikan agent mana pun dan lihat perubahan kode dari HP.
 // Versi 3.3: jawab agent mana pun dari HP (hp-staf.js), kabar kuota, rekap harian, template, dan foto dari HP.
 import { agents, terminals, spaces, panes, shared, setShared, hc, run, exec, window, home, appHome, readTextFile, writeTextFile, notify, knownAgents } from "herdr";
@@ -24,7 +25,7 @@ import { opts, makeWorktree, gitStart, gitDiff, diffFiles, diffOf, mergeWorktree
 import { reviewCommand, parseReview, reviewFixPrompt, REVIEW_FIXES } from "./kanban-review.js";
 import { planCommand, parsePlan } from "./kanban-plan.js";
 import { mapCommand, parseMap, impactCommand, parseImpact, mapHint } from "./kanban-map.js";
-import { HpLink, newCode, parseCode, snapshot, detailOf, actionsOf, stampOf, spaceNamed, spaceNames, usageOf, crewOf, cut, leafOf, templateOf, filesOf, pieceOf, FRESH, FRESH_MS, STAFF_MS } from "./hp.js";
+import { HpLink, newCode, parseCode, snapshot, detailOf, actionsOf, stampOf, spaceNamed, spaceNames, usageOf, crewOf, cut, leafOf, templateOf, filesOf, pieceOf, projectsOf, sizeOf, FRESH, FRESH_MS, STAFF_MS } from "./hp.js";
 import { staffView, askText, picked, quotaNews, recapOf, dayOf, usageThresholds, RECAP_HOUR } from "./hp-staf.js";
 import { addScore, levelsOf } from "./level.js";
 
@@ -95,6 +96,17 @@ const AGENT_ERROR = /^(API Error|Claude AI usage limit reached|.*usage limit rea
 const backOf = (t) => [t.prevModel && `/model ${t.prevModel}`, t.prevEffort && `/effort ${t.prevEffort}`].filter(Boolean);
 // Agent baru buat space yang belum punya staf: model/effort langsung lewat argumen claude (--model, --effort).
 export const newAgentArgv = (t) => ["claude", ...(t.model ? ["--model", t.model] : []), ...(t.effort ? ["--effort", t.effort] : [])];
+// Buka Claude di sebuah proyek dari daftar TIM. Sama dengan openSpec di company-agents/team.js (mod gak bisa saling impor).
+export function openProjectArgs(e, resume, platform) {
+  const cmd = resume ? "claude --continue" : "claude", bash = ["bash", "-lic", `${cmd}; exec bash -i`];
+  if (platform !== "windows") return { folder: e.cwd, argv: bash };
+  if (!e.cwd.startsWith("/")) return { folder: e.cwd, argv: ["powershell.exe", "-NoExit", "-Command", cmd] };
+  return { argv: ["wsl.exe", ...(e.distro ? ["-d", e.distro] : []), "--cd", e.cwd, "-e", ...bash] };
+}
+// Koreksi dari HP buat task yang udah kelar. fresh = agent-nya baru, belum tahu apa-apa soal task ini.
+const correctionPrompt = (t, c, fresh) => [
+  fresh ? `Task "${t.title}" udah dikerjakan agent lain di folder ini, dan perubahannya masih ada. Isi task-nya:\n${String(t.detail || t.title).slice(0, 3000)}\n` : `Ada koreksi buat task "${t.title}" yang tadi kamu kerjakan.`,
+  `${c.f ? `Soal file ${c.f}: ` : ""}${c.x}`].join("\n");
 // Folder WSL dari Herdr Windows: Herdr gak bisa membuka terminal di "/home/...", jadi lewat wsl.exe dan shell login (biar
 // `claude` ketemu). Prompt-nya argumen sendiri, gak pernah lewat teks perintah shell. Agent yang butuh pilihan khusus
 // buat prompt pertamanya: sama dengan agentTaskArgv di company-agents/crew.js.
@@ -495,6 +507,9 @@ export class KanbanEngine {
       if (!ready) { ack("Kolom isiannya gak kebuka, jawab di komputer"); return; }
       if (!await press(["send", "--force", a.address, c.x])) { ack("Gagal kirim ke terminal staf"); return; }
     }
+    // dijawab dari notifikasi: kalau dia nanya lagi, kabari lagi
+    const x = this.since.get(a.address);
+    if (c.r && x) { x.told = false; x.at = now; }
     ack(`${who}: ${o[1].slice(0, 60)}`, true);
   }
   // Kabar staf di luar kanban, waktu kamu lagi gak di depan Herdr: nunggu kamu, atau selesai setelah kerja semenit lebih.
@@ -507,9 +522,13 @@ export class KanbanEngine {
       let sub = false; try { sub = Boolean(terminals().find((q) => q.address === a.address)?.parent); } catch {}
       if (sub || !away || (!asks && (x.mine || x.ran < 60000))) continue;
       const dir = leafOf(folderAt(a.address)), at = dir ? ` · ${dir}` : "";
-      const say = (t, b, l) => { this.news = [...this.news, { t, b: b.replace(/\s+/g, " ").slice(0, 300), l, s: a.address }].slice(-10); };
-      if (asks) hc(["get", a.address, "--json"]).then((r) => parse(r.stdout)?.status, () => null).then((q) => say(`${staffName(a)} nunggu kamu${at}`, askText(q?.kind, q?.msg), "warning"));
-      else this.staff(a, machineOf(a.address), now).then(({ d }) => say(`${staffName(a)} selesai${at}`, d.r ?? "", "info"), () => {});
+      // re: { k, o }: bisa dibalas langsung dari notifikasinya (sidik isinya, dan pilihan jawabannya)
+      const say = (t, b, l, re = {}) => { this.news = [...this.news, { t, b: b.replace(/\s+/g, " ").slice(0, 300), l, s: a.address, ...re }].slice(-10); };
+      if (asks) hc(["get", a.address, "--json"]).then((r) => parse(r.stdout)?.status, () => null).then(async (q) => {
+        const d = q?.kind === "question" ? (await this.staff(a, machineOf(a.address), now).catch(() => null))?.d : null;
+        say(`${staffName(a)} nunggu kamu${at}`, askText(q?.kind, q?.msg), "warning", d?.h === "tanya" && !d.w && d.o?.length && JSON.stringify(d.o).length < 700 ? { k: d.k, o: d.o } : {});
+      });
+      else this.staff(a, machineOf(a.address), now).then(({ d }) => say(`${staffName(a)} selesai${at}`, d.r ?? "", "info", { k: d.k }), () => {});
     }
   }
   async templates(now) {
@@ -559,9 +578,11 @@ export class KanbanEngine {
     if (this.hpBusy) return;
     if (this.away(cfg.mode)) for (const t of tasks) if (t.asking && !t.failed) this.loud.add(`${t.id}:${t.resultAt ?? 0}`);
     for (const k of this.loud) if (!tasks.some((t) => t.asking && `${t.id}:${t.resultAt ?? 0}` === k)) this.loud.delete(k);
-    const news = this.news.slice(0, 5), acks = this.acks.slice(0, 10);
+    // kabar yang bawa pilihan jawaban bisa panjang: yang gak muat di satu pesan ntfy ikut pesan berikutnya
+    let room = 1500;
+    const cutAt = this.news.findIndex((x, i) => (room -= sizeOf(x)) < 0 && i > 0), news = this.news.slice(0, cutAt < 0 ? 5 : Math.min(5, cutAt)), acks = this.acks.slice(0, 10);
     const use = usageOf(await this.state(USAGE, 20000), now), z = spaceNames(sps), y = (await this.templates(now)).map((x) => cut(x.name, 40)), g = await this.otherAgents(now);
-    const snap = snapshot(tasks, { now, loud: this.loud, folderOf: folderAt, extra: { x: 34, z, f: crew, ...(y.length ? { y } : {}), ...(g.length ? { g } : {}), ...(use ? { u: use } : {}), ...(news.length ? { n: news } : {}), ...(acks.length ? { r: acks } : {}) } });
+    const snap = snapshot(tasks, { now, loud: this.loud, folderOf: folderAt, extra: { x: 35, z, f: crew, ...(y.length ? { y } : {}), ...(g.length ? { g } : {}), ...(use ? { u: use } : {}), ...(news.length ? { n: news } : {}), ...(acks.length ? { r: acks } : {}) } });
     const sig = JSON.stringify([snap.b.map(({ d, ...c }) => c), z, y, g]), crewSig = JSON.stringify(crew.map((x) => x.slice(0, 6))), dirSig = JSON.stringify([crew.map((x) => x[6]), snap.b.map((c) => c.d)]), rung = new Set(snap.b.filter((c) => c.l).map((c) => `${c.i}:${c.k}`)), ring = [...rung].some((k) => !this.rung.has(k));
     const urgent = news.length > 0 || acks.length > 0 || this.hpForce || ring;
     // Selama aplikasinya kebuka (HP-nya lapor tiap 4 menit), kartu dan staf yang berubah langsung dikirim. ntfy.sh membatasi 250
@@ -858,6 +879,19 @@ export class KanbanEngine {
           this.hp.publish(templateOf(tp, c.id, now), now).then(() => this.hpStatus(), () => {});
           continue;
         }
+        if (c.c === "proyek" || c.c === "buka") {
+          const l = (await readJson(`${appHome()}/pixel-hq-team.json`)) ?? [], team = (Array.isArray(l) ? l : []).filter((e) => typeof e?.cwd === "string" && typeof e.folder === "string");
+          if (c.c === "proyek") { this.hp.publish(projectsOf(team, (e) => ag.some((x) => !x.address.includes("/") && slash(cwdOf(x.address)) === slash(e.cwd)), c.id, now), now).then(() => this.hpStatus(), () => {}); continue; }
+          if ((d.imported ?? []).includes(c.id)) continue; // dikirim ulang: udah dibuka
+          if (Math.abs(now - c.a) > STAFF_MS) { ack("Perintahnya telat lebih dari 10 menit (atau jam HP dan komputer beda), gak dijalankan"); continue; }
+          const e = team.find((x) => x.cwd === c.x && (x.distro ?? null) === c.g);
+          if (!e) { ack("Proyek itu gak ada di daftar TIM"); continue; }
+          d.imported = [...(d.imported ?? []), c.id].slice(-MAX_IMPORTED); changed = true;
+          const at = sps.find((s) => s.name === e.folder && !s.machine), how = openProjectArgs(e, c.r, window()?.platform);
+          if (at) run("tab.new", { space: at.id, name: e.folder, focus: false, ...how }); else run("space.new", { name: e.folder, focus: false, ...how });
+          ack(`${e.folder} dibuka, tunggu stafnya muncul`, true);
+          continue;
+        }
         if (c.c === "staf" || c.c === "pesan" || c.c === "pilih" || c.c === "henti") {
           const w = ag.find((x) => x.address === c.i), m = machineOf({}, c.i);
           if (!w) { ack("Stafnya udah gak ada"); continue; }
@@ -892,6 +926,19 @@ export class KanbanEngine {
           else if (c.c === "ulang") { startTask(t, "Diulang dari HP, nunggu dikirim ke agent…", now); ack("Diulang", true); }
           else if (c.c === "gabung") { t.mergeWanted = true; delete t.mergeErr; note(t, "Mau digabung…"); ack("Mau digabung", true); }
           else if (c.c === "pr") { t.prWanted = true; delete t.mergeErr; note(t, "Mau dibuatkan PR…"); ack("Mau dibuatkan PR", true); }
+          else if (c.c === "koreksi") {
+            // nomor terminal bisa dipakai ulang: yang lahir setelah task-nya kelar bukan agent yang tadi
+            const same = a && (terminals().find((x) => x.address === a.address)?.created_ms ?? 0) <= (t.finishedAt ?? now) ? a : null;
+            if (same && (!isFree(same) || claimed.has(same.address))) { ack(`${name(same)} lagi kerja, coba lagi nanti`); continue; }
+            let argv = null;
+            if (!same && !sps.some((s) => s.id === t.space)) { ack("Agent dan space-nya udah ditutup, kerjakan lewat task baru"); continue; }
+            if (!same) { try { argv = await argvOf(t); } catch {} if (!argv) { ack("Agent-nya udah ditutup, dan yang baru gak bisa dibuka"); continue; } }
+            t.askedMs = (t.askedMs ?? 0) + Math.max(0, now - (t.finishedAt ?? now)); // waktu nganggur di Selesai gak dihitung kerja
+            t.column = "doing"; for (const k of ["finishedAt", "checkOk", "checkRounds", "reviewOk", "reviewRounds", "reviewErr", "mergeErr", "mergeRounds", "restore", "impact"]) delete t[k];
+            if (same) { claimed.add(same.address); await sendFix(t, same, correctionPrompt(t, c, false), `Koreksi dari HP: ${c.x.replace(/\s+/g, " ").slice(0, 80)}`, "Gagal kirim koreksi ke agent"); }
+            else { for (const k of ["agent", "fixAt", "askedMs", "seen"]) delete t[k]; openAgent(t, argv, correctionPrompt(t, c, true), t.wtPath ?? t.git?.top); note(t, "Koreksi dari HP, dikerjakan agent baru"); }
+            if (t.failed) ack(t.failed); else ack(same ? `Koreksinya dikirim ke ${name(same)}` : "Koreksinya dikerjakan agent baru", true);
+          }
           else { // hapus. Gambar lampirannya dibuang dialog kanban (sweepImages)
             d.tasks = d.tasks.filter((x) => x !== t); byId.delete(t.id);
             for (const x of d.tasks) if (x.after === t.id) { delete x.after; delete x.afterTitle; delete x.carry; }

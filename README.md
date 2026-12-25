@@ -21,7 +21,7 @@ antarmuka berbahasa Indonesia santai, papan kanban yang bisa menyuruh agent kerj
 | Kanban yang **tahu kapan berhenti**: task ditahan kalau usage Claude hampir habis, kartu **PERLU JAWABAN** kalau staf nanya balik, batas waktu yang bisa menghentikan agent, dan biaya/token per task | `company-status/kanban.js`, `company-kanban` |
 | Kanban yang **bisa ditinggal** (2.8): **CEK** otomatis setelah agent berhenti (gagal = agent disuruh benerin), **jawab dari kartu**, **worktree** per task dan ringkasan **diff**, **bawa hasil** task sebelumnya, **batas biaya**, **jadwal** (jam mulai, tiap hari, hari kerja) dan **template** | `company-status/kanban.js`, `company-kanban` |
 | Kanban yang **membereskan sendiri** (2.9): [**REVIEW**](#review-otomatis) oleh Claude kedua (bisa dinyalakan/dimatikan), [**GABUNG**](#gabung-hasil-worktree) hasil worktree ke branch asalnya, dan pilihan **AGENT** per task (Codex, OpenCode, dll.) | `company-status/kanban-review.js`, `company-status/kanban-git.js`, `company-kanban` |
-| **[Aplikasi HP Android](#aplikasi-hp-android)** (3.0, kanban penuh dan widget di 3.2, jawab agent mana pun di 3.3, hentikan agent dan lihat perubahan kode di 3.4): tambah task, KERJAKAN, jawab dan beri izin ke agent, STOP, GABUNG, dan BUAT PR dari HP, terenkripsi dari ujung ke ujung | `android/`, `company-status/hp.js`, `hp-staf.js` |
+| **[Aplikasi HP Android](#aplikasi-hp-android)** (3.0, kanban penuh dan widget di 3.2, jawab agent mana pun di 3.3, hentikan agent dan lihat perubahan kode di 3.4, buka proyek dan minta perbaikan di 3.5): tambah task, KERJAKAN, jawab dan beri izin ke agent, STOP, GABUNG, dan BUAT PR dari HP, terenkripsi dari ujung ke ujung | `android/`, `company-status/hp.js`, `hp-staf.js` |
 | Kanban yang **bantu merencanakan** (3.0): [**PECAH**](#pecah-jadi-beberapa-task) satu tujuan jadi beberapa task, **SISA KUOTA**, [**ADU**](#adu-dua-agent) dua agent, [**BUAT PR**](#buat-pr) dengan status CI, dan **BUANG** worktree | `company-status/kanban-plan.js`, `company-status/kanban-git.js`, `company-kanban` |
 | **Notifikasi tabrakan** (3.0): beberapa staf mengubah file yang sama di worktree berbeda, atau kerja di folder yang sama; repo di WSL juga ikut dicek | `company-agents/crew.js` |
 | **[Peta kode](#peta-kode)** (3.1) dengan graphify: kartu yang kelar menunjukkan **DAMPAK** (siapa lagi yang memakai fungsi yang diubah), dan REVIEW ikut memeriksanya | `company-status/kanban-map.js` |
@@ -359,6 +359,16 @@ Sejak 3.4 (komputer dan aplikasinya sama-sama 3.4):
 - **Komputer gak menjawab**: papannya ditandai merah dan stafnya diredupkan kalau komputernya mati, tidur, gak ada internet, atau
   Herdr-nya ketutup. Dicek waktu aplikasinya dibuka, lalu tiap 4 menit kalau gak ada kabar.
 - **Versi baru**: aplikasinya menanyakan nomor versi terbaru ke GitHub paling sering dua kali sehari, dan menampilkan tombol unduh kalau ada.
+
+Sejak 3.5 (komputer dan aplikasinya sama-sama 3.5):
+
+- **PROYEK**: daftar proyek yang pernah dikerjakan Claude (sama dengan TIM di kantor). **LANJUTKAN** meneruskan sesi terakhirnya, **SESI BARU**
+  membuka Claude baru. Space-nya dibuat kalau belum ada, tanpa mengganti layar yang lagi kamu buka di komputer. Folder di luar daftar itu ditolak.
+- **MINTA PERBAIKAN** di bawah LIHAT PERUBAHAN KODE: tulis yang kurang, dan agent yang tadi mengerjakannya disuruh benerin. Kartunya balik ke
+  Dikerjakan, dan CEK serta REVIEW-nya diulang. Agent-nya udah ditutup = dikerjakan agent baru yang dikasih isi task-nya. Gak ada buat task yang
+  udah digabung atau udah punya PR.
+- **Balas dari notifikasi**: kabar agent selesai atau nanya bisa langsung dibalas, di kanban atau bukan. Pilihan jawabannya ikut tampil; ketik
+  isinya atau nomornya. Minta izin tetap harus lewat aplikasinya, pakai sidik jari.
 
 Yang tetap di komputer: pertanyaan yang boleh pilih banyak, "Trust this folder?", dan dialog izin agent selain Claude (isinya tetap bisa dibaca).
 
@@ -767,8 +777,8 @@ docs/                     gambar README
 - **Herdr di Windows dengan Claude Code di WSL**: git kanban (WORKTREE, DIFF, GABUNG, BUAT PR) dijalankan lewat `wsl.exe`. Bagian git-nya
   dites dari Windows ke repo WSL sungguhan; membuka tab agent-nya di worktree WSL baru dites per bagian. Folder repo-nya diambil dari
   agent yang lagi terbuka di space itu, jadi buka satu Claude di repo-nya dulu.
-- **Aplikasi HP**: menghubungkan, papan, menjawab agent, dan strip staf udah dipakai di HP sungguhan. Yang baru di 3.3 dan 3.4 belum: layarnya dites di
-  Robolectric, dan izin, pertanyaan, balasan, foto, serta HENTIKAN dicoba ke Claude Code dan Herdr sungguhan (Linux dan Windows) lewat server ntfy tiruan.
+- **Aplikasi HP**: menghubungkan, papan, menjawab agent, dan strip staf udah dipakai di HP sungguhan. Yang baru di 3.3 sampai 3.5 belum: layarnya dites di
+  Robolectric, dan izin, pertanyaan, balasan, foto, HENTIKAN, PROYEK, serta MINTA PERBAIKAN dicoba ke Claude Code dan Herdr sungguhan (Linux dan Windows) lewat server ntfy tiruan.
   Beberapa merek HP (Xiaomi, Oppo, Vivo, dll.) mematikan aplikasi di latar belakang: kalau notifikasinya telat, izinkan autostart
   buat Pixel HQ di pengaturan HP.
 - BUAT PR dengan `gh` dites dengan `gh` tiruan, dan push-nya ke repo git lokal; belum ke GitHub sungguhan.
