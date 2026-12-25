@@ -40,9 +40,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Semua layarnya: menghubungkan ke komputer, terkunci, papan kanban, detail satu kartu, isi satu staf, dan task baru. */
+/** Semua layarnya: menghubungkan ke komputer, terkunci, papan kanban, detail satu kartu, isi satu staf, task baru, perubahan kode, dan daftar proyek. */
 public final class Main extends Ui {
-    private static final int BOARD = 0, DETAIL = 1, NEW = 2, STAFF = 3, DIFF = 4;
+    private static final int BOARD = 0, DETAIL = 1, NEW = 2, STAFF = 3, DIFF = 4, PROJECTS = 5;
     private static final int TODO = 0, DOING = 1, DONE = 2;
     private static final String[] MODELS = {"Bawaan", "opus", "sonnet", "haiku", "fable"};
     private static final int ASK_UNLOCK = 2, ASK_PHOTO = 3;
@@ -65,7 +65,7 @@ public final class Main extends Ui {
     // papan
     private View boardView, notifHint, powerHint;
     private LinearLayout list, quota, strip, asks;
-    private TextView status, stripButton, lockHint, pcHint, newHint;
+    private TextView status, stripButton, projectButton, lockHint, pcHint, newHint;
     private TextView[] tabs;
     private WebView web;
     private boolean webReady;
@@ -89,6 +89,8 @@ public final class Main extends Ui {
     private final StringBuilder diffText = new StringBuilder();
     private int diffNext;
     private ScrollView diffShown;
+    private String fixDraft = ""; // koreksi yang lagi diketik
+    private JSONArray projects; // [folder, path, distro, judul sesi terakhir, 1 = lagi kebuka]
     private String diffAt; // file yang lagi tampil di diffShown
 
     @Override protected void onCreate(Bundle b) {
@@ -178,6 +180,7 @@ public final class Main extends Ui {
         else if (page == DETAIL) { detailShown = null; if (wantDetail) { wantDetail = false; askDetail(); } drawDetail(); }
         else if (page == STAFF) { staffShown = null; if (staffAsked == null) askStaff(); drawStaffPage(); }
         else if (page == DIFF) drawDiff();
+        else if (page == PROJECTS) drawProjects();
         else { if (boardView == null) boardView = board(); setContentView(boardView); update(); }
     }
 
@@ -340,7 +343,11 @@ public final class Main extends Ui {
             else { page = NEW; route(); }
         });
         add.setBackground(box(GREEN, GREEN));
-        foot.addView(add, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout both = row();
+        share(both, add, 2);
+        projectButton = button("PROYEK", BLUE, v -> openProjects());
+        share(both, projectButton, 1);
+        foot.addView(both);
         root.addView(foot);
         return root;
     }
@@ -359,6 +366,7 @@ public final class Main extends Ui {
         String when = at == 0 ? "Nunggu papan dari komputer…" : "Papan " + clock(at);
         boolean silent = Sync.silent();
         status.setText(silent ? "Komputer gak menjawab" : Sync.trouble.isEmpty() ? when : Sync.trouble + (at == 0 ? "" : " · " + when));
+        projectButton.setVisibility(store.board().optInt("x") >= 35 ? View.VISIBLE : View.GONE);
         status.setTextColor(silent ? RED : Sync.trouble.isEmpty() ? DIM : AMBER);
         pcHint.setVisibility(silent ? View.VISIBLE : View.GONE);
         pcHint.setText("Komputernya gak menjawab. Mungkin mati, tidur, gak ada internet, atau Herdr-nya ketutup." + (at == 0 ? "" : " Yang tampil di bawah ini keadaan " + when(at) + ", bisa jadi udah berubah.") + " Kalau udah nyala lagi, tulisan ini hilang sendiri.");
@@ -646,6 +654,7 @@ public final class Main extends Ui {
     // ---- perubahan kode satu task
 
     private void openDiff(String id) {
+        if (!id.equals(diffId)) fixDraft = "";
         diffId = id;
         diffFile = null;
         diffList = null;
@@ -711,12 +720,86 @@ public final class Main extends Ui {
             int from = diffNext;
             if (from > 0) v.addView(gap(button("LANJUT ↓", BLUE, x -> { x.setEnabled(false); askDiff(diffFile, from); }), 8));
         }
+        fixBox(v);
         ScrollView at = scroll(v);
         int y = diffFile != null && diffText.length() > 0 && diffShown != null && diffFile.equals(diffAt) ? diffShown.getScrollY() : 0;
         diffAt = diffText.length() > 0 ? diffFile : null;
         diffShown = at;
         setContentView(at);
         if (y > 0) at.post(() -> at.scrollTo(0, y)); // potongan berikutnya nyambung di bawah yang lagi dibaca
+    }
+
+    /** Koreksi buat agent yang ngerjain task ini. Cuma ada kalau komputernya bilang boleh ("c" di kartunya). */
+    private void fixBox(LinearLayout v) {
+        JSONArray cards = Store.cards(store.board());
+        JSONObject c = null;
+        for (int i = 0; i < cards.length(); i++) if (cards.optJSONObject(i).optString("i").equals(diffId)) c = cards.optJSONObject(i);
+        if (c == null || !c.optString("o").contains("c") || (diffFile == null ? diffList == null : diffText.length() == 0)) return; // muncul setelah isinya datang, biar ketikannya gak keputus
+        String id = diffId, file = diffFile;
+        long k = c.optLong("k");
+        TextView h = text(file == null ? "MINTA PERBAIKAN" : "MINTA PERBAIKAN DI FILE INI", 13, AMBER);
+        h.setTypeface(Typeface.DEFAULT_BOLD);
+        v.addView(gap(h, 18));
+        EditText in = prose("Apa yang perlu dibenerin?", 8);
+        in.setText(fixDraft);
+        in.addTextChangedListener(new Typed(s -> fixDraft = s));
+        v.addView(gap(in, 6));
+        v.addView(gap(button("KIRIM KE AGENT", AMBER, x -> {
+            String s = fixDraft.trim();
+            if (s.isEmpty()) { in.setError("Isi dulu"); in.requestFocus(); return; }
+            guard(() -> send(x, Sync.command("koreksi", "i", id, "k", k, "x", s, "f", file), (ok, m) -> {
+                if (!ok) return;
+                fixDraft = "";
+                tab = DOING;
+                if (page == DIFF && id.equals(diffId)) { page = BOARD; route(); }
+            }));
+        }), 8));
+    }
+
+    // ---- proyek yang pernah dikerjakan: buka dari jauh
+
+    private void openProjects() {
+        projects = null;
+        page = PROJECTS;
+        route();
+        Sync.send(getApplicationContext(), Sync.command("proyek"), (ok, m) -> {
+            if (page != PROJECTS) return;
+            if (!ok) { toast(m, true); page = BOARD; route(); return; }
+            projects = Sync.reply.optJSONArray("l");
+            drawProjects();
+        });
+    }
+    private void drawProjects() {
+        if (locked()) return;
+        LinearLayout v = column();
+        v.setPadding(dp(14), dp(10), dp(14), dp(24));
+        v.addView(button("‹ PAPAN", DIM, x -> onBackPressed()), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        v.addView(gap(heading("BUKA PROYEK", 18, BLUE), 12));
+        v.addView(gap(text("Proyek yang pernah dikerjakan Claude di Herdr. LANJUTKAN meneruskan sesi terakhirnya.", 13, DIM), 4));
+        if (projects == null) v.addView(gap(text("Membaca daftarnya di komputer…", 14, DIM), 12));
+        else if (projects.length() == 0) v.addView(gap(text("Belum ada proyek yang tercatat.", 14, DIM), 12));
+        for (int i = 0; projects != null && i < projects.length(); i++) {
+            JSONArray p = projects.optJSONArray(i);
+            LinearLayout one = column(), row = row();
+            one.setPadding(dp(12), dp(10), dp(12), dp(12));
+            one.setBackground(box(CARD, CARD));
+            TextView n = text(p.optString(0), 16, TEXT);
+            n.setTypeface(Typeface.DEFAULT_BOLD);
+            one.addView(n);
+            one.addView(gap(text(p.optString(1), 12, DIM), 2));
+            if (!p.optString(3).isEmpty()) one.addView(gap(text("Terakhir: " + p.optString(3), 13, DIM), 4));
+            if (p.optInt(4) == 1) one.addView(gap(text("Lagi kebuka", 13, GREEN), 6));
+            else {
+                share(row, button("LANJUTKAN", GREEN, x -> openProject(x, p, true)), 1);
+                share(row, button("SESI BARU", BLUE, x -> openProject(x, p, false)), 1);
+                one.addView(gap(row, 8));
+            }
+            v.addView(gap(one, 10));
+        }
+        setContentView(scroll(v));
+    }
+    private void openProject(View button, JSONArray p, boolean resume) {
+        guard(() -> send(button, Sync.command("buka", "x", p.optString(1), "g", p.isNull(2) ? null : p.optString(2), "r", resume ? 1 : 0), (ok, m) -> { if (ok && page == PROJECTS) { page = BOARD; route(); } }));
     }
 
     private void section(LinearLayout v, String name, int color, String body) {
