@@ -46,6 +46,13 @@ public final class Sync extends Service {
 
     /** Keadaan sambungan buat ditampilkan; "" = tersambung. */
     static volatile String trouble = "Menyambung…";
+    /** Papan terakhir diminta (jam server ntfy, dan jam HP), dan pesan terakhir dari komputer (sama). Cuma dipakai di MAIN. */
+    private static long askedAt, askedHere, heardPc, heardPcHere;
+    private static final long SILENT_MS = 20000;
+    /** Komputernya gak membalas permintaan papan: mati, tidur, Herdr-nya ketutup, atau gak ada internet. */
+    static boolean silent() { return trouble.isEmpty() && askedAt > heardPc && SystemClock.elapsedRealtime() - askedHere > SILENT_MS; }
+    /** Ada kabar dari komputer dalam `ms` terakhir. */
+    static boolean heard(long ms) { return heardPcHere > 0 && SystemClock.elapsedRealtime() - heardPcHere < ms; }
     /** Detail kartu yang terakhir diminta dari layar utama. */
     static JSONObject detail;
     /** Jawaban terakhir atas permintaan isi staf atau template (pesan versi 3), dibaca di dalam Done-nya. */
@@ -92,7 +99,12 @@ public final class Sync extends Service {
                 if (photos != null && !photos.isEmpty()) cmd.put("g", Photo.upload(code, photos));
                 String body = hp.seal(cmd.put("id", id).toString());
                 if (body.length() > MAX_BODY) throw new IOException("kepanjangan, pendekkan dulu teksnya");
-                Relay.post(Crypt.server(code), hp.topic, body);
+                long at = Relay.post(Crypt.server(code), hp.topic, body);
+                if ("sync".equals(cmd.optString("c")) && !cmd.has("q")) MAIN.post(() -> {
+                    if (!silent()) askedHere = SystemClock.elapsedRealtime(); // yang udah ketahuan diam tetap diam sampai ada kabar
+                    askedAt = at;
+                    MAIN.postDelayed(Sync::refresh, SILENT_MS + 500);
+                });
                 MAIN.postDelayed(() -> { Done d = WAITING.remove(id); if (d != null) d.done(false, LATE); }, 25000);
             } catch (IOException | JSONException e) {
                 MAIN.post(() -> { Done d = WAITING.remove(id); if (d != null) d.done(false, "Gagal kirim: " + e.getMessage()); });
@@ -212,6 +224,7 @@ public final class Sync extends Service {
             if (text == null) return;
             JSONObject b = new JSONObject(text);
             int v = b.optInt("v");
+            if (m.optLong("time") >= heardPc) { heardPc = m.optLong("time"); heardPcHere = SystemClock.elapsedRealtime(); }
             if (v == 2 || v == 3) { // detail satu kartu, isi satu staf, atau template: cuma buat yang memintanya
                 Done d = WAITING.remove(b.optString("id"));
                 if (d != null) { if (v == 2) detail = b.optJSONObject("d"); else reply = b.optJSONObject("d"); d.done(true, ""); refresh(); }

@@ -166,13 +166,13 @@ try {
   # -E, -P: singkatan yang bentrok dengan -ErrorAction, -PipelineVariable kalau gak ada alias
   $r = Invoke-Tool $shim @('-Stdin', '-E', 'high', '-P', 'tinggi', 'Kedua') $utf8.GetBytes("isi detail $check")
   Check 'pixel-hq-task -Stdin dan singkatan -E -P' ($r.code -eq 0) $r
-  # "-" sendirian ditolak powershell.exe -File (kode 5 tanpa pesan): kedua pemanggil .cmd menjelaskannya
+  # "-" sendirian ditolak powershell.exe -File (kode 5, atau 2 di Windows yang lebih baru, tanpa pesan): kedua pemanggil .cmd menjelaskannya
   foreach ($cmdFile in @($shim, (Join-Path $Cfg 'mods\company-kanban\pixel-hq-task.cmd'))) {
     $r = Invoke-Tool $cmdFile @('-D', '-', 'x') $utf8.GetBytes('x')
-    Check ((Split-Path -Leaf (Split-Path -Parent $cmdFile)) + '\pixel-hq-task.cmd: "-D -" dijelaskan, gak gagal diam-diam') ($r.code -eq 5 -and ($r.out + $r.err) -match '-Stdin') $r
+    Check ((Split-Path -Leaf (Split-Path -Parent $cmdFile)) + '\pixel-hq-task.cmd: "-D -" dijelaskan, gak gagal diam-diam') ($r.code -in 2, 5 -and ($r.out + $r.err) -match '-Stdin') $r
   }
   $r = Invoke-Tool $shim @('-D', 'teks', '-Stdin', 'x')
-  Check '-Detail TEKS bareng -Stdin ditolak (exit 2)' ($r.code -eq 2) $r
+  Check '-Detail TEKS bareng -Stdin ditolak (exit 2), tanpa keterangan "-"' ($r.code -eq 2 -and ($r.out + $r.err) -notmatch 'sendirian gak bisa') $r
   $raw = [System.IO.File]::ReadAllText($inbox, $utf8)
   $list = @(ConvertFrom-Json -InputObject $raw | ForEach-Object { $_ })
   Check 'dua task masuk inbox, yang pertama gak hilang' ($list.Count -eq 2 -and $list[0].title -eq 'Tes dari CI' -and $list[0].column -eq 'doing' -and $list[0].model -eq 'sonnet' -and $list[0].limitMin -eq 30 -and $list[0].limitStop -eq $true -and $list[1].detail -eq "isi detail $check" -and $list[1].effort -eq 'high' -and $list[1].priority -eq 'tinggi') $raw

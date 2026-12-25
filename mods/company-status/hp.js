@@ -206,6 +206,7 @@ export function detailOf(t, reply, now, max = MAX_PLAIN) {
   if (t.impact?.n) d.u = [t.impact.n, t.impact.uses];
   if (t.reviewOk) d.o = 1;
   if (t.diff) d.g = [t.diff.files, t.diff.add, t.diff.del];
+  if (t.git?.base) d.y = 1; // perubahannya bisa dilihat (perintah diff)
   if (t.cost > 0) d.c = Math.round(t.cost * 100) / 100;
   if (t.tokens > 0) d.l = t.tokens;
   if (t.ranModel || t.model) d.m = cut(t.ranModel ?? t.model, 24);
@@ -255,6 +256,25 @@ export function templateOf(tp, reply, now) {
   return out;
 }
 
+// Perubahan kode satu task (kanban-git.js): daftar file [path, +, −, 1 = belum masuk git], yang gak muat cuma dihitung (m).
+export function filesOf(id, files, reply, now) {
+  const out = { v: 3, at: now, id: reply, d: { i: id, l: [], m: 0 } };
+  for (const f of files) {
+    out.d.l.push([f.path, f.add ?? 0, f.del ?? 0, ...(f.fresh ? [1] : [])]);
+    if (sizeOf(out) > MAX_PLAIN - 8) { out.d.l.pop(); break; }
+  }
+  out.d.m = files.length - out.d.l.length;
+  return out;
+}
+// Potongan diff satu file mulai baris ke-from. n = baris berikutnya, 0 = habis.
+export function pieceOf(id, path, text, from, reply, now) {
+  const lines = text.split("\n").map((l) => cut(l.replace(/\t/g, "  "), 400)), out = { v: 3, at: now, id: reply, d: { i: id, f: path, o: from, t: "", n: 99999 } };
+  let i = from, t = "";
+  for (; i < lines.length; i++) { out.d.t = t + (i > from ? "\n" : "") + lines[i]; if (sizeOf(out) > MAX_PLAIN) break; t = out.d.t; }
+  out.d.t = t; out.d.n = i < lines.length && i > from ? i : 0;
+  return out;
+}
+
 // Perintah yang menyalakan agent, menghapus, atau mengubah repo: cuma berlaku sekali (id-nya diingat) dan selama FRESH_MS.
 export const FRESH = ["baru", "kerjakan", "hapus", "ulang", "gabung", "pr"];
 export const FRESH_MS = 86400000;
@@ -279,6 +299,8 @@ export function parseCommand(text) {
   }
   if (x.c === "templat" && typeof x.x === "string") return { id: x.id, c: "templat", x: x.x };
   if (x.c === "staf" && typeof x.i === "string") return { id: x.id, c: "staf", i: x.i };
+  if (x.c === "henti") return typeof x.i === "string" && typeof x.a === "number" ? { id: x.id, c: "henti", i: x.i, a: x.a } : null;
+  if (x.c === "diff") return typeof x.i === "string" ? { id: x.id, c: "diff", i: x.i, ...(typeof x.x === "string" && x.x ? { x: x.x, n: Number.isInteger(x.n) && x.n > 0 ? x.n : 0 } : {}) } : null;
   if (x.c === "pesan" || x.c === "pilih") {
     const say = clean(x.x, 2000);
     if (typeof x.i !== "string" || !/^[0-9a-f]{16}$/.test(x.k) || typeof x.a !== "number" || (x.c === "pesan" ? !say : !(Number.isInteger(x.n) && x.n > 0 && x.n < 10))) return null;

@@ -7,7 +7,7 @@
 #   pixel-hq-task -Kerjakan -Review -Agent codex "Judul"         direview Claude kedua setelah kelar, dikerjain Codex
 #   pixel-hq-task -Jam 09:00 -Ulang kerja "Cek dependensi"              jadwal tiap hari kerja jam 09:00
 # Bukan "-Detail -" seperti versi Linux: powershell.exe -File (yang dipakai pixel-hq-task.cmd) gak bisa menerima
-# argumen "-" sendirian, prosesnya langsung keluar dengan kode 5 tanpa pesan sebelum skrip ini jalan.
+# argumen "-" sendirian, prosesnya langsung keluar dengan kode 5 (atau 2) tanpa pesan sebelum skrip ini jalan.
 # Kalau skrip ini dipanggil langsung dari PowerShell, "-Detail -" tetap diterima.
 # Nama pilihan boleh disingkat: -K, -D, -S, -M, -E, -P, -B, -H. Singkatannya alias tetap: tanpa itu -D, -E, dan -P
 # bentrok dengan -Debug, -ErrorAction, dan -PipelineVariable bawaan PowerShell.
@@ -48,12 +48,14 @@ function Show-Usage {
   Write-Host '-Cek: dijalankan di folder agent setelah dia berhenti (mis. "npm test"); gagal = agent disuruh benerin, sampai 3x.'
   Write-Host '-Hentikan: lewat batas waktu/biaya = agent dihentikan. -Worktree: agent baru di git worktree dan branch sendiri.'
 }
-function Stop-Usage([string]$msg) { Write-Host "pixel-hq-task: $msg" -ForegroundColor Red; Show-Usage; exit 2 }
+# Salah pakai = 2. Pemanggil .cmd minta 22, biar gak ketuker dengan kode 2 dari powershell.exe sendiri.
+$Wrong = if ($env:PIXELHQ_CMD) { 22 } else { 2 }
+function Stop-Usage([string]$msg) { Write-Host "pixel-hq-task: $msg" -ForegroundColor Red; Show-Usage; exit $Wrong }
 
 $Models = @('opus', 'sonnet', 'haiku', 'fable')
 $Efforts = @('low', 'medium', 'high', 'xhigh', 'max')
 $title = $Judul.Trim()
-if (-not $title -or $title -in @('-h', '--help', '/?', '-?')) { Show-Usage; exit $(if ($title) { 0 } else { 2 }) }
+if (-not $title -or $title -in @('-h', '--help', '/?', '-?')) { Show-Usage; exit $(if ($title) { 0 } else { $Wrong }) }
 if ($Model -and $Model -notin $Models) { Stop-Usage "model '$Model' gak dikenal (pilih: $($Models -join ', '))" }
 if ($Effort -and $Effort -notin $Efforts) { Stop-Usage "effort '$Effort' gak dikenal (pilih: $($Efforts -join ', '))" }
 if ($Prioritas -notin @('tinggi', 'normal', 'rendah')) { Stop-Usage "prioritas '$Prioritas' gak dikenal (pilih: tinggi, normal, rendah)" }
