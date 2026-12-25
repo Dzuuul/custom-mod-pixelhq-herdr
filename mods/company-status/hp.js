@@ -174,11 +174,17 @@ export function actionsOf(t) {
 }
 const LETTER = { kerjakan: "k", hapus: "h", ulang: "u", gabung: "g", pr: "p" };
 const RANK = { nanya: 0, gagal: 1, stop: 2, jalan: 3, cek: 4, tahan: 5, tunggu: 6, antre: 7, kelar: 8 };
-export function cardOf(t, loud) {
+// Nama folder terakhir dari sebuah path; folder home jadi "~".
+export const leafOf = (path) => {
+  const p = String(path ?? "").replace(/[\\/]+$/, "");
+  return /^(\/(home\/[^/]+|root|Users\/[^/]+)|[A-Za-z]:[\\/]Users[\\/][^\\/]+)$/.test(p) ? "~" : cut(p.split(/[\\/]/).pop(), 28);
+};
+export function cardOf(t, loud, folder) {
   const s = stateOf(t), c = { i: t.id, s, t: cut(t.title, 90), p: cut(t.spaceName, 24), k: stampOf(t) };
   const may = actionsOf(t).map((a) => LETTER[a]).join("");
   if (may) c.o = may;
   if (t.agentName) c.a = cut(t.agentName, 24);
+  if (folder && ["jalan", "cek", "nanya"].includes(s)) c.d = leafOf(folder);
   if (s === "nanya") {
     c.q = tail(t.result, 900);
     const ch = (Array.isArray(t.choices) ? t.choices : []).filter((x) => typeof x === "string" && x.trim()).slice(0, 5);
@@ -212,10 +218,10 @@ export function detailOf(t, reply, now, max = MAX_PLAIN) {
     if (f < 0.05 || utf8(JSON.stringify(out)).length <= max) return out;
   }
 }
-// tasks: isi papan. loud: Set "id:pertanyaan" yang boleh membunyikan HP. extra: { n: kabar, r: jawaban atas perintah }.
-export function snapshot(tasks, { now, loud = new Set(), extra = {}, max = MAX_PLAIN } = {}) {
+// tasks: isi papan. loud: Set "id:pertanyaan" yang boleh membunyikan HP. extra: { n: kabar, r: jawaban atas perintah }. folderOf: folder kerja sebuah terminal.
+export function snapshot(tasks, { now, loud = new Set(), extra = {}, max = MAX_PLAIN, folderOf = () => null } = {}) {
   const shown = tasks.filter((t) => t && !t.repeat && (t.column !== "done" || now - (t.finishedAt ?? 0) < 86400000));
-  const cards = shown.map((t) => ({ at: t.finishedAt ?? t.failedAt ?? t.order ?? t.created ?? 0, card: cardOf(t, loud.has(`${t.id}:${t.resultAt ?? 0}`)) }))
+  const cards = shown.map((t) => ({ at: t.finishedAt ?? t.failedAt ?? t.order ?? t.created ?? 0, card: cardOf(t, loud.has(`${t.id}:${t.resultAt ?? 0}`), folderOf(t.agent)) }))
     .sort((a, b) => RANK[a.card.s] - RANK[b.card.s] || (a.card.s === "antre" ? a.at - b.at : b.at - a.at)).map((x) => x.card);
   const out = { v: 1, at: now, ...extra, b: cards.slice(0, 30) };
   const size = () => utf8(JSON.stringify({ ...out, m: 999 })).length;
@@ -237,9 +243,9 @@ export function usageOf(u, now) {
   return s || w ? [s, w] : null;
 }
 const BUSY = { blocked: 0, working: 1, done: 2 };
-// staff: [{ name, program, status, since (ms), addr, space }] -> [nama, program, keadaan, sejak (detik), alamat, space], yang sibuk duluan
+// staff: [{ name, program, status, since (ms), addr, space, folder }] -> [nama, program, keadaan, sejak (detik), alamat, space, nama folder (kalau ketahuan)], yang sibuk duluan
 export const crewOf = (staff) => [...staff].sort((a, b) => (BUSY[a.status] ?? 3) - (BUSY[b.status] ?? 3)).slice(0, 8)
-  .map((a) => [cut(a.name, 20), cut(a.program, 16).toLowerCase(), a.status, Math.floor(a.since / 1000), a.addr, cut(a.space, SPACE_LEN)]);
+  .map((a) => [cut(a.name, 20), cut(a.program, 16).toLowerCase(), a.status, Math.floor(a.since / 1000), a.addr, cut(a.space, SPACE_LEN), ...(a.folder ? [leafOf(a.folder)] : [])]);
 // Template kanban buat form task baru di HP, dikirim kalau dipilih. Detail yang gak muat gak dikirim (l), komputer memakai yang aslinya.
 export function templateOf(tp, reply, now) {
   const f = tp.f, d = { n: cut(tp.name, SPACE_LEN), x: cut(f.title, 200), p: cut(f.spaceName, SPACE_LEN), m: typeof f.model === "string" ? f.model : "", e: typeof f.app === "string" ? f.app : "", f: (f.review ? "r" : "") + (f.worktree ? "w" : "") };

@@ -50,14 +50,14 @@ public final class Widget extends AppWidgetProvider {
             boolean running = "jalan".equals(s) || "cek".equals(s);
             if (running || "nanya".equals(s)) onBoard.add(who);
             Ui.Look l = Ui.lookOf(s);
-            ("kelar".equals(s) ? done : out).add(new Row("kartu/" + x.optString("i"), l.label + (who.isEmpty() ? "" : "  " + who), l.color, x.optString("t"), running ? x.optLong("k") : 0));
+            ("kelar".equals(s) ? done : out).add(new Row("kartu/" + x.optString("i"), l.label + (who.isEmpty() ? "" : "  " + who) + Store.folder(x.optString("d")), l.color, x.optString("t"), running ? x.optLong("k") : 0));
         }
         for (int i = 0; crew != null && i < crew.length(); i++) {
             JSONArray a = crew.optJSONArray(i);
             if (a == null || onBoard.contains(a.optString(0))) continue;
             boolean ask = "blocked".equals(a.optString(2));
             if (!ask && !"working".equals(a.optString(2))) continue;
-            Row r = new Row(a.isNull(4) ? "papan" : "staf/" + a.optString(4), ask ? "NUNGGU KAMU" : "KERJA", ask ? Ui.PINK : Ui.AMBER, a.optString(0) + " di terminal", a.optLong(3) * 1000);
+            Row r = new Row(a.isNull(4) ? "papan" : "staf/" + a.optString(4), ask ? "NUNGGU KAMU" : "KERJA", ask ? Ui.PINK : Ui.AMBER, a.optString(0) + (a.optString(6).isEmpty() ? " di terminal" : Store.folder(a.optString(6))), a.optLong(3) * 1000);
             if (ask) out.add(0, r); else out.add(r);
         }
         out.addAll(done);

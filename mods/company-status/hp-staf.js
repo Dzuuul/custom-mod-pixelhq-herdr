@@ -37,7 +37,7 @@ export const picked = (text, n) => String(text ?? "").split("\n").some((l) => ne
 // terakhir atau isi layarnya. `k` = sidik isi yang dilihat: perintahnya ditolak kalau isinya udah berubah.
 // w: 1 = isinya gak muat atau gak kebaca utuh (cuma boleh menolak), 2 = cuma bisa dijawab di komputer, 3 = ada pilihan yang disembunyikan.
 export function staffView(a, now, max = MAX_PLAIN) {
-  const d = { i: a.addr, n: cut(a.name, 24), g: cut(a.program, 16), s: a.status }, out = { v: 3, at: now, id: "", d };
+  const d = { i: a.addr, n: cut(a.name, 24), g: cut(a.program, 16), s: a.status, ...(a.folder ? { p: tail(a.folder, 160) } : {}) }, out = { v: 3, at: now, id: "", d };
   const fits = () => sizeOf(out) + 40 <= max; // 40: id perintahnya, diisi waktu dikirim
   const shrink = (key, s) => { for (let n = 2200; n > 40; n = Math.round(n * 0.8)) { d[key] = tail(s, n); if (fits()) return; } };
   const dl = a.status === "blocked" && a.claude ? dialogOf(a.screen, a.cols, a.kind === "question" ? " · " : " ") : null;

@@ -40,6 +40,8 @@ final class Store {
     static JSONArray cards(JSONObject board) { JSONArray a = board.optJSONArray("b"); return a == null ? new JSONArray() : a; }
     /** Isi kartu yang terlihat. "l" (boleh bunyi) berubah sendiri, jadi gak ikut dibandingkan. */
     static String look(JSONObject card) { return card.toString().replace(",\"l\":1", ""); }
+    /** " · nama-folder" tempat agent-nya kerja, atau "" kalau komputernya gak tahu (atau masih versi lama). */
+    static String folder(String name) { return name.isEmpty() ? "" : " · " + name; }
     /** Satu pertanyaan: id task + waktu balasannya. */
     static String key(JSONObject card) { return card.optString("i") + ":" + card.optLong("k"); }
 }

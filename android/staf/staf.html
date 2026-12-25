@@ -12,7 +12,8 @@ body{scrollbar-width:none}body::-webkit-scrollbar{display:none}
 .o>i{display:block;height:58px;position:relative}
 .o>i>div{margin-left:4px}
 .o b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.o span{display:block;font-size:10px;line-height:14px;padding-bottom:3px}
+.o span,.o em{display:block;font-size:10px;line-height:14px}
+.o em{height:14px;margin-bottom:3px;font-style:normal;color:#a6adc8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style></head><body><div id="s"></div><script>
 "use strict";
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -48,18 +49,19 @@ return { duckMood, mood, speciesOf };
 })();
 const STATE = { working: ["Kerja", "#f9b84a"], blocked: ["Nunggu kamu", "#f5c2e7"], done: ["Kelar", "#a6e3a1"], idle: ["Santai", "#a6adc8"] };
 let last = [];
-// list: [[nama, program, keadaan, sejak (detik), alamat], ...]. Ketukan ditangkap Main.java (shouldOverrideUrlLoading).
+// list: [[nama, program, keadaan, sejak (detik), alamat, space, folder], ...]. Ketukan ditangkap Main.java (shouldOverrideUrlLoading).
 // Yang gak berubah gak digambar ulang, jadi geraknya gak tersentak.
 function show(list) {
   last = list;
   const s = document.getElementById("s"), old = new Map([...s.children].map((o) => [o.dataset.k, o]));
-  s.replaceChildren(...list.map(([name, program, status, since, addr]) => {
+  s.replaceChildren(...list.map(([name, program, status, since, addr, , folder]) => {
     const m = mood(status, Date.now() - since * 1000), k = `${name}\n${program}\n${status}\n${m}\n${addr}`;
-    if (old.has(k)) return old.get(k);
-    const o = document.createElement("div"), pic = document.createElement("i"), b = document.createElement("b"), t = document.createElement("span"), [label, color] = STATE[status] ?? STATE.idle;
+    if (old.has(k)) { const same = old.get(k); same.lastChild.textContent = folder ?? ""; return same; }
+    const o = document.createElement("div"), pic = document.createElement("i"), b = document.createElement("b"), t = document.createElement("span"), dir = document.createElement("em"), [label, color] = STATE[status] ?? STATE.idle;
     o.className = "o"; o.dataset.k = k; b.textContent = name; t.textContent = m === "snooze" ? "Tidur" : label; t.style.color = color;
     pic.append(duckMood(m, 56, { still, species: speciesOf(program), who: name }).e);
-    o.append(pic, b, t);
+    dir.textContent = folder ?? "";
+    o.append(pic, b, t, dir);
     if (addr) { o.setAttribute("role", "button"); o.tabIndex = 0; o.onclick = () => { location.href = `pixelhq:${encodeURIComponent(`staf/${addr}`)}`; }; }
     return o;
   }));

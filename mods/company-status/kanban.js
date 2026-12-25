@@ -23,7 +23,7 @@ import { opts, makeWorktree, gitStart, gitDiff, mergeWorktree, dropWorktree, dis
 import { reviewCommand, parseReview, reviewFixPrompt, REVIEW_FIXES } from "./kanban-review.js";
 import { planCommand, parsePlan } from "./kanban-plan.js";
 import { mapCommand, parseMap, impactCommand, parseImpact, mapHint } from "./kanban-map.js";
-import { HpLink, newCode, parseCode, snapshot, detailOf, actionsOf, stampOf, spaceNamed, spaceNames, usageOf, crewOf, cut, templateOf, FRESH, FRESH_MS, STAFF_MS } from "./hp.js";
+import { HpLink, newCode, parseCode, snapshot, detailOf, actionsOf, stampOf, spaceNamed, spaceNames, usageOf, crewOf, cut, leafOf, templateOf, FRESH, FRESH_MS, STAFF_MS } from "./hp.js";
 import { staffView, askText, picked, quotaNews, recapOf, dayOf, usageThresholds, RECAP_HOUR } from "./hp-staf.js";
 import { addScore, levelsOf } from "./level.js";
 
@@ -72,6 +72,16 @@ const MODELS = ["opus", "sonnet", "haiku", "fable"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 // Label agent.model berisi nama tampilan ("Opus 5.5"); /model butuh alias ("opus").
 const modelAlias = (display) => { const w = String(display ?? "").trim().toLowerCase().split(/\s+/)[0]; return MODELS.includes(w) ? w : null; };
+// Folder kerja sebuah terminal: laporan statusline (agent.cwd), lalu folder panelnya. null = gak ketahuan: di Windows, panel yang
+// menjalankan wsl.exe cuma tahu folder Windows, jadi yang itu gak dipakai.
+const folderAt = (addr) => {
+  try {
+    const k = terminals().find((x) => x.address === addr), said = k?.labels?.["agent.cwd"];
+    if (said || !addr || /(^|[\\/])wsl(\.exe)?$/i.test(String(k?.foreground?.argv?.[0] ?? k?.foreground?.name ?? ""))) return said || null;
+    const a = agents().find((x) => x.address === addr);
+    return (a && panes().find((p) => p.pane === a.pane)?.cwd) || null;
+  } catch { return null; }
+};
 const labelsOf = (addr) => { try { return terminals().find((x) => x.address === addr)?.labels ?? {}; } catch { return {}; } };
 const isFree = (a) => a.status === "idle" || a.status === "done";
 const isClaude = (a) => /claude/i.test(`${a.app ?? ""} ${a.program?.name ?? ""}`);
@@ -426,7 +436,7 @@ export class KanbanEngine {
       count: (x) => (x ? setShared("pixel-hq.hp-sent", x) : shared("pixel-hq.hp-sent")),
     });
     this.news = []; this.acks = []; this.loud = new Set(); this.rung = new Set(); this.hpSig = ""; this.hpAt = 0; this.hpBusy = false; this.hpForce = false;
-    this.crewSig = ""; this.hpSeen = 0; this.since = new Map(); // since: alamat staf -> { status, at }, buat gambar staf di HP
+    this.crewSig = ""; this.dirSig = ""; this.hpSeen = 0; this.since = new Map(); // since: alamat staf -> { status, at }, buat gambar staf di HP
     this.scored = false;
   }
 
@@ -462,7 +472,7 @@ export class KanbanEngine {
     const claude = isClaude(a), status = String(x.status?.state ?? a.status ?? "idle"), screen = await this.rawScreen(a.address);
     let text = "";
     if (claude && (status === "idle" || status === "done")) text = str((await this.state(lastOf(a.address), 0, machine))?.text, 4000);
-    return staffView({ addr: a.address, name: staffName(a), program: a.program?.name ?? a.app ?? "", status, kind: x.status?.kind, claude, screen, cols: x.cols, text: text || screenText(screen) }, now);
+    return staffView({ addr: a.address, name: staffName(a), program: a.program?.name ?? a.app ?? "", status, kind: x.status?.kind, claude, screen, cols: x.cols, folder: folderAt(a.address), text: text || screenText(screen) }, now);
   }
   // Balasan atau pilihan dialog dari HP. Terminalnya dibaca lagi: isinya harus sama dengan yang dilihat di HP.
   async answerStaff(c, a, machine, now, ack) {
@@ -495,9 +505,10 @@ export class KanbanEngine {
       x.told = true;
       let sub = false; try { sub = Boolean(terminals().find((q) => q.address === a.address)?.parent); } catch {}
       if (sub || !away || (!asks && (x.mine || x.ran < 60000))) continue;
+      const dir = leafOf(folderAt(a.address)), at = dir ? ` · ${dir}` : "";
       const say = (t, b, l) => { this.news = [...this.news, { t, b: b.replace(/\s+/g, " ").slice(0, 300), l, s: a.address }].slice(-10); };
-      if (asks) hc(["get", a.address, "--json"]).then((r) => parse(r.stdout)?.status, () => null).then((q) => say(`${staffName(a)} nunggu kamu`, askText(q?.kind, q?.msg), "warning"));
-      else this.staff(a, machineOf(a.address), now).then(({ d }) => say(`${staffName(a)} selesai`, d.r ?? "", "info"), () => {});
+      if (asks) hc(["get", a.address, "--json"]).then((r) => parse(r.stdout)?.status, () => null).then((q) => say(`${staffName(a)} nunggu kamu${at}`, askText(q?.kind, q?.msg), "warning"));
+      else this.staff(a, machineOf(a.address), now).then(({ d }) => say(`${staffName(a)} selesai${at}`, d.r ?? "", "info"), () => {});
     }
   }
   async templates(now) {
@@ -549,20 +560,21 @@ export class KanbanEngine {
     for (const k of this.loud) if (!tasks.some((t) => t.asking && `${t.id}:${t.resultAt ?? 0}` === k)) this.loud.delete(k);
     const news = this.news.slice(0, 5), acks = this.acks.slice(0, 10);
     const use = usageOf(await this.state(USAGE, 20000), now), z = spaceNames(sps), y = (await this.templates(now)).map((x) => cut(x.name, 40)), g = await this.otherAgents(now);
-    const snap = snapshot(tasks, { now, loud: this.loud, extra: { x: 33, z, f: crew, ...(y.length ? { y } : {}), ...(g.length ? { g } : {}), ...(use ? { u: use } : {}), ...(news.length ? { n: news } : {}), ...(acks.length ? { r: acks } : {}) } });
-    const sig = JSON.stringify([snap.b, z, y, g]), crewSig = JSON.stringify(crew), rung = new Set(snap.b.filter((c) => c.l).map((c) => `${c.i}:${c.k}`)), ring = [...rung].some((k) => !this.rung.has(k));
+    const snap = snapshot(tasks, { now, loud: this.loud, folderOf: folderAt, extra: { x: 33, z, f: crew, ...(y.length ? { y } : {}), ...(g.length ? { g } : {}), ...(use ? { u: use } : {}), ...(news.length ? { n: news } : {}), ...(acks.length ? { r: acks } : {}) } });
+    const sig = JSON.stringify([snap.b.map(({ d, ...c }) => c), z, y, g]), crewSig = JSON.stringify(crew.map((x) => x.slice(0, 6))), dirSig = JSON.stringify([crew.map((x) => x[6]), snap.b.map((c) => c.d)]), rung = new Set(snap.b.filter((c) => c.l).map((c) => `${c.i}:${c.k}`)), ring = [...rung].some((k) => !this.rung.has(k));
     const urgent = news.length > 0 || acks.length > 0 || this.hpForce || ring;
     // Selama aplikasinya kebuka (HP-nya lapor tiap 4 menit), kartu dan staf yang berubah langsung dikirim. ntfy.sh membatasi 250
     // pesan sehari, jadi setelah LIVE_MAX dijarangkan, dan sisanya disimpan buat pertanyaan, kabar, dan jawaban perintah. Aplikasinya ketutup: staf ikut papan berikutnya, atau paling sering 10
     // menit sekali kalau ada widget di HP.
     const open = now - this.hpSeen < 300000, sent = this.hp.sentToday(now);
     const gap = sent >= SPARE_FROM ? 300000 : !open ? 20000 : sent < LIVE_MAX ? 2500 : 30000;
-    const watching = crewSig !== this.crewSig && (open || (shared("pixel-hq.hp-widget") && now - this.hpAt >= 600000));
+    const watching = crewSig !== this.crewSig && (open || (shared("pixel-hq.hp-widget") && now - this.hpAt >= 600000))
+      || (dirSig !== this.dirSig && open && now - this.hpAt >= 30000); // agent bisa pindah folder terus: yang ini gak langsung
     if (!urgent && ((sig === this.hpSig && !watching) || now - this.hpAt < gap)) return;
     this.hpBusy = true;
     try {
       if (await this.hp.publish(snap, now)) {
-        this.hpSig = sig; this.crewSig = crewSig; this.rung = rung; this.hpAt = now; this.hpForce = false;
+        this.hpSig = sig; this.crewSig = crewSig; this.dirSig = dirSig; this.rung = rung; this.hpAt = now; this.hpForce = false;
         this.news = this.news.filter((x) => !news.includes(x)); this.acks = this.acks.filter((x) => !acks.includes(x));
       }
     } finally { this.hpBusy = false; }
@@ -575,7 +587,7 @@ export class KanbanEngine {
       let x = this.since.get(a.address);
       if (x?.status !== a.status) this.since.set(a.address, x = { status: a.status, at: now, ran: x?.status === "working" ? now - x.at : 0, mine: a.status !== "working" && Boolean(x?.mine) });
       if (claimed.has(a.address)) x.mine = true;
-      return { name: staffName(a), program: a.program?.key ?? a.program?.name ?? a.app ?? "", status: String(a.status ?? "idle"), since: x.at, addr: a.address, space: a.space_name };
+      return { name: staffName(a), program: a.program?.key ?? a.program?.name ?? a.app ?? "", status: String(a.status ?? "idle"), since: x.at, addr: a.address, space: a.space_name, folder: folderAt(a.address) };
     }));
   }
   hpStatus(seen) {

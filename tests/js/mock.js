@@ -26,7 +26,7 @@ export const reset = () => {
 export const spaces = () => M.spaces;
 export const panes = () => M.panes;
 export const agents = () => M.agents;
-export const terminals = () => M.agents.map((a) => ({ address: a.address, labels: M.labels[a.address] ?? {} }));
+export const terminals = () => M.agents.map((a) => ({ address: a.address, labels: M.labels[a.address] ?? {}, foreground: a.foreground }));
 export const shared = (k) => M.shared[k];
 export const setShared = (k, v) => { M.shared[k] = v; return null; };
 export const appHome = () => "/cfg";
