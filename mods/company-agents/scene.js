@@ -170,7 +170,7 @@ export function sceneLayout(W, H) {
   // The board: a dot-matrix strip on the wall under the windows, between the plant and the water cooler, when there is room.
   const sill = winY + winH + 4, bx = x0 - 2, bw = cw - 8 - bx, bh = 16;
   const board = base - sill >= 30 && bw >= 96 ? { x: bx, y: snap(sill + Math.max(6, (base - sill - bh) / 2 - 4)), w: bw, h: bh } : null;
-  return { W, H, yH, base, rackX, rackW, rackCab, rackTop, cw, wins, buildings, two, cx, cy: 26, rr, sign, board,
+  return { W, H, yH, base, rackX, rackW, rackCab, rackTop, cw, wins, buildings, two, cx, cy: 26, rr, sign, board, shelf: { x: x0 + 2, y: sill },
     cooler: { x: cw, y: base - 54, w: 20, h: 54 }, plant: { x: 0, y: base - 84, w: 36, h: 84 } };
 }
 
@@ -226,6 +226,12 @@ export function scene(W, H, opts = {}) {
     for (const f of [0.16, 0.5, 0.84]) for (let s = 0; s < wn.h / 4; s++) { const gx = wn.x + f * wn.w - s * 3; if (gx > wn.x + 2 && gx + 8 < wn.x + wn.w - 2) L.push(r(gx, wn.y + s * 4, 8, 4, "#ffffff0d")); }
     L.push(r(wn.x + wn.w / 2 - 2, wn.y, 4, wn.h, "#0c0e1c"), r(wn.x, wn.y + wn.h / 2 - 2, wn.w, 4, "#0c0e1c"), r(wn.x - 8, wn.y + wn.h + 4, wn.w + 16, 5, "#7e86ad"));
   }
+
+  // Piala dari kanban berdiri di ambang jendela kiri.
+  (opts.trophies ?? []).forEach((tr, i) => {
+    const x = Lo.shelf.x + i * 12, y = Lo.shelf.y;
+    L.push(r(x, y - 11, 8, 6, tr.color), r(x + 3, y - 5, 2, 3, tr.color), r(x + 1, y - 2, 6, 2, "#7f5f2a"), r(x + 1, y - 10, 2, 3, "#ffffff88"));
+  });
 
   // The clock between the windows shows the time: an hour and a minute hand drawn in 2px steps.
   const hand = (len, ang, c, t) => {

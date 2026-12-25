@@ -12,10 +12,15 @@
 // agent selain Claude, space di mesin lain (hc machine), notifikasi ke HP, dan riwayat buat rekap di dialog Usage.
 // Versi 2.9: REVIEW otomatis oleh Claude kedua (kanban-review.js), GABUNG hasil worktree (kanban-git.js), dan pilihan
 // AGENT per task (Codex, OpenCode, dll.).
-import { agents, terminals, spaces, panes, shared, setShared, hc, run, exec, window, appHome, readTextFile, writeTextFile, notify, knownAgents } from "herdr";
+// Versi 3.0: aplikasi HP (hp.js), PECAH satu tujuan jadi beberapa task (kanban-plan.js), SISA KUOTA, BUAT PR dan BUANG
+// worktree (kanban-git.js), level staf dan piala (level.js), dan worktree di WSL dari Herdr Windows.
+import { agents, terminals, spaces, panes, shared, setShared, hc, run, exec, window, home, appHome, readTextFile, writeTextFile, notify, knownAgents } from "herdr";
 import { readState } from "./state.js";
-import { opts, makeWorktree, gitStart, gitDiff, mergeWorktree, dropWorktree } from "./kanban-git.js";
+import { opts, makeWorktree, gitStart, gitDiff, mergeWorktree, dropWorktree, discardWorktree, firstRepo, openPr, prState } from "./kanban-git.js";
 import { reviewCommand, parseReview, reviewFixPrompt, REVIEW_FIXES } from "./kanban-review.js";
+import { planCommand, parsePlan } from "./kanban-plan.js";
+import { HpLink, newCode, snapshot } from "./hp.js";
+import { addScore, levelsOf } from "./level.js";
 
 const file = () => `${appHome()}/pixel-hq-kanban.json`;
 // Ditulis cuma oleh pixel-hq-task (mods/company-kanban/pixel-hq-task.*); mesin ini cuma membacanya.
@@ -69,6 +74,14 @@ const AGENT_ERROR = /^(API Error|Claude AI usage limit reached|.*usage limit rea
 const backOf = (t) => [t.prevModel && `/model ${t.prevModel}`, t.prevEffort && `/effort ${t.prevEffort}`].filter(Boolean);
 // Agent baru buat space yang belum punya staf: model/effort langsung lewat argumen claude (--model, --effort).
 export const newAgentArgv = (t) => ["claude", ...(t.model ? ["--model", t.model] : []), ...(t.effort ? ["--effort", t.effort] : [])];
+// Folder WSL dari Herdr Windows: Herdr gak bisa membuka terminal di "/home/...", jadi lewat wsl.exe dan shell login (biar
+// `claude` ketemu). Prompt-nya argumen sendiri, gak pernah lewat teks perintah shell. Agent yang butuh pilihan khusus
+// buat prompt pertamanya: sama dengan agentTaskArgv di company-agents/crew.js.
+export function wslArgv(argv, folder, prompt) {
+  const bin = String(argv[0] ?? "");
+  const lead = /opencode/i.test(bin) ? ["--prompt"] : /agy|antigravity/i.test(bin) ? ["-i"] : /hermes/i.test(bin) ? [...(argv.includes("chat") ? [] : ["chat"]), "-q"] : [];
+  return ["wsl.exe", "--cd", folder, "-e", "bash", "-lic", 'exec "$@"', "bash", ...argv, ...lead, prompt];
+}
 const num = (v) => { const n = Number.parseFloat(v); return Number.isFinite(n) ? n : null; };
 // Biaya (USD) dan token sesi staf sekarang, dari label claude-statusline (agent.cost, agent.tokens). null = gak dilaporkan.
 const meterOf = (addr) => { const L = labelsOf(addr); return { cost: num(L["agent.cost"]), tok: num(L["agent.tokens"]) }; };
@@ -89,6 +102,18 @@ export function usageHold(u, nowMs) {
     if (!hit || w.resets > hit.resets) hit = { label, used: Math.round(w.used), resets: w.resets };
   }
   return hit;
+}
+
+// SISA KUOTA: task ini baru jalan di 24 jam terakhir sebelum kuota mingguan reset, kalau kuotanya masih ada (yang gak
+// kepakai hangus). Satu-satu, dan sesi 5 jam disisakan buat kamu. "" = boleh jalan, selain itu alasannya.
+const SPARE_MS = 86400000, SPARE_WEEK = 85, SPARE_SESSION = 70;
+export function spareWait(u, nowMs) {
+  const w = u?.week, s = u?.session;
+  if (typeof w?.used !== "number" || typeof w.resets !== "number" || w.resets * 1000 <= nowMs) return "Sisa kuota: nunggu data usage Claude";
+  if (w.resets * 1000 - nowMs > SPARE_MS) return `Sisa kuota: mulai dicek ${fmtClock(w.resets - SPARE_MS / 1000, nowMs)}, 24 jam sebelum reset`;
+  if (w.used >= SPARE_WEEK) return `Sisa kuota: minggu ini udah ${Math.round(w.used)}%, nunggu minggu depan`;
+  if (s?.used >= SPARE_SESSION && s.resets * 1000 > nowMs) return `Sisa kuota: sesi 5 jam udah ${Math.round(s.used)}%, dicek lagi setelah reset ${fmtClock(s.resets, nowMs)}`;
+  return "";
 }
 
 // Balasan agent yang baris terakhirnya pertanyaan: kemungkinan dia nunggu jawaban, bukan kelar.
@@ -245,7 +270,10 @@ export function historyEntry(t, outcome, now) {
   if (typeof t.cost === "number") e.cost = t.cost;
   if (typeof t.tokens === "number") e.tokens = t.tokens;
   if (t.reviewCost) e.cost = Math.round(((e.cost ?? 0) + t.reviewCost) * 10000) / 10000;
-  if (t.check) { e.check = t.checkOk ? "lolos" : "gagal"; if (t.checkRounds) e.fixes = t.checkRounds; }
+  if (t.check) e.check = t.checkOk ? "lolos" : "gagal";
+  if (t.reviewOk) e.review = "lolos"; else if (t.reviewRounds) e.review = "gagal";
+  const fixes = (t.checkRounds ?? 0) + (t.reviewRounds ?? 0);
+  if (fixes) e.fixes = fixes;
   if (t.source) e.source = t.source;
   if (t.diff) e.diff = t.diff;
   return e;
@@ -253,11 +281,13 @@ export function historyEntry(t, outcome, now) {
 export function addHistory(h, entries, now) {
   const runs = Array.isArray(h?.runs) ? h.runs.filter((r) => r && typeof r === "object") : [];
   const seen = new Set(runs.map((r) => `${r.id}:${r.run}`));
-  for (const e of entries) { const k = `${e.id}:${e.run}`; if (!seen.has(k)) { runs.push(e); seen.add(k); } }
+  const fresh = [];
+  for (const e of entries) { const k = `${e.id}:${e.run}`; if (!seen.has(k)) { runs.push(e); fresh.push(e); seen.add(k); } }
+  const score = addScore(h, fresh, runs, now);
   const cut = now - HISTORY_DAYS * 86400000;
   let out = runs.filter((r) => (r.at ?? 0) >= cut).slice(-HISTORY_MAX);
   while (out.length > 10 && JSON.stringify(out).length > HISTORY_BYTES) out = out.slice(Math.ceil(out.length / 10));
-  return { v: 1, runs: out };
+  return { v: 1, runs: out, score };
 }
 
 // Task dari terminal (pixel-hq-task) masuk lewat pixel-hq-kanban-inbox.json: daftar task yang cuma ditulis perintah itu.
@@ -307,6 +337,7 @@ export function importInbox(d, entries, sps, pns, now) {
     if (e.worktree === true) t.worktree = true;
     if (e.review === true) t.review = true;
     if (typeof e.app === "string" && /^[a-z0-9_-]{1,40}$/.test(e.app)) { t.app = e.app; t.appName = e.app; }
+    if (e.spare === true) { t.spare = true; t.column = "todo"; }
     const clock = parseClock(e.atTime);
     if (clock) { t.atTime = clock; if (REPEATS[e.repeat]) t.repeat = e.repeat; t.startAt = nextRun(clock, t.repeat, now); t.column = "todo"; }
     const missed = where.missed ? ` (space "${str(e.spaceName, 60)}" gak ada, masuk ke ${where.sp.name})` : "";
@@ -355,6 +386,14 @@ export class KanbanEngine {
     this.checks = new Map(); // cek yang lagi jalan: `${id}:${sentAt}:${putaran}` -> { at, done, result }
     this.testedPush = 0;
     this.merge = null; // GABUNG yang lagi jalan (satu-satu): { id, done, result }
+    this.pr = null;    // BUAT PR, sama
+    this.prAt = new Map(); // id task -> kapan keadaan PR-nya terakhir dicek
+    this.hp = new HpLink({
+      get: (topic) => { const x = shared("pixel-hq.hp-last"); return x?.topic === topic ? x.id : null; },
+      set: (topic, id) => setShared("pixel-hq.hp-last", { topic, id }),
+    });
+    this.news = []; this.acks = []; this.loud = new Set(); this.rung = new Set(); this.hpSig = ""; this.hpAt = 0; this.hpBusy = false; this.hpForce = false;
+    this.scored = false;
   }
 
   // Isi file state (JSON), dibaca ulang paling cepat tiap `maxAge` ms. 0 = selalu baca.
@@ -388,16 +427,44 @@ export class KanbanEngine {
     try { cfg = shared("pixel-hq.push"); } catch {}
     const url = typeof cfg?.url === "string" ? cfg.url.trim() : "";
     if (!/^https?:\/\//i.test(url)) return null;
-    if (!force && cfg.mode !== "always") {
-      let w = null;
-      try { w = window(); } catch {}
-      if (w?.active && w.visible !== false) return null; // jendela Herdr lagi kamu lihat
-    }
+    if (!force && !this.away(cfg.mode)) return null;
     return exec("curl", pushArgs(url, n), { timeout: 15000 }).then((r) => r, (e) => ({ code: -1, stdout: "", stderr: String(e?.message ?? e) }))
       .then((r) => {
         if (force) try { setShared("pixel-hq.push-result", { at: Date.now(), ok: r.code === 0, msg: String(r.stderr ?? "").trim().split("\n").pop().slice(0, 160) }); } catch {}
         return r;
       });
+  }
+
+  // Papan ke aplikasi HP. Dikirim kalau ada yang berubah; yang gak mendesak dikumpulkan dulu (ntfy.sh membatasi 250 pesan sehari).
+  async sendHp(tasks, cfg, now) {
+    if (this.hpBusy) return;
+    if (this.away(cfg.mode)) for (const t of tasks) if (t.asking && !t.failed) this.loud.add(`${t.id}:${t.resultAt ?? 0}`);
+    for (const k of this.loud) if (!tasks.some((t) => t.asking && `${t.id}:${t.resultAt ?? 0}` === k)) this.loud.delete(k);
+    const news = this.news.slice(0, 5), acks = this.acks.slice(0, 10);
+    const snap = snapshot(tasks, { now, loud: this.loud, extra: { ...(news.length ? { n: news } : {}), ...(acks.length ? { r: acks } : {}) } });
+    const sig = JSON.stringify(snap.b), rung = new Set(snap.b.filter((c) => c.l).map((c) => `${c.i}:${c.k}`)), ring = [...rung].some((k) => !this.rung.has(k));
+    const urgent = news.length > 0 || acks.length > 0 || this.hpForce || ring;
+    if (!urgent && (sig === this.hpSig || now - this.hpAt < 20000)) return;
+    this.hpBusy = true;
+    try {
+      if (await this.hp.publish(snap, now)) {
+        this.hpSig = sig; this.rung = rung; this.hpAt = now; this.hpForce = false;
+        this.news = this.news.filter((x) => !news.includes(x)); this.acks = this.acks.filter((x) => !acks.includes(x));
+      }
+    } finally { this.hpBusy = false; }
+  }
+  hpStatus(seen) {
+    try {
+      const old = shared("pixel-hq.hp-status") ?? {}, next = { online: this.hp.online, err: this.hp.sendErr || this.hp.err || "", seen: seen ?? old.seen ?? 0 };
+      if (JSON.stringify(old) !== JSON.stringify(next)) setShared("pixel-hq.hp-status", next);
+    } catch {}
+  }
+  // Jendela Herdr lagi gak kamu lihat (atau pengaturannya "selalu")
+  away(mode) {
+    if (mode === "always") return true;
+    let w = null;
+    try { w = window(); } catch {}
+    return !(w?.active && w.visible !== false);
   }
 
   startCheck(key, t, cwd, machine) { return this.startJob(key, checkCommand(t.check, cwd, window()?.platform, machine), machine); }
@@ -414,9 +481,19 @@ export class KanbanEngine {
   async writeHistory(entries, now) {
     for (let i = 0; i < 3; i++) {
       const raw = await readTextFile(historyFile()).catch(() => null);
-      try { await writeTextFile(historyFile(), JSON.stringify(addHistory(parse(raw), entries, now)), raw); return true; } catch {}
+      const old = parse(raw), h = addHistory(old, entries, now);
+      try { await writeTextFile(historyFile(), JSON.stringify(h), raw); } catch { continue; }
+      this.showLevels(h.score, addHistory(old, [], now).score.trophies);
+      return true;
     }
     return false;
+  }
+
+  // Level dan piala dibagi ke mod lain. Piala yang belum ada di `had` = baru: kasih tahu.
+  showLevels(score, had) {
+    const next = levelsOf(score);
+    try { if (JSON.stringify(shared("pixel-hq.levels")) !== JSON.stringify(next)) setShared("pixel-hq.levels", next); } catch {}
+    for (const t of next.trophies) if (!had[t.id]) try { notify({ title: "Piala baru buat kantor", body: t.name, level: "success", timeout: 12000 }); } catch {}
   }
 
   async tick() {
@@ -431,6 +508,16 @@ export class KanbanEngine {
           this.phone({ title: "Tes notifikasi Pixel HQ", body: "Kalau ini muncul di HP, notifikasi kanban udah nyambung.", level: "info" }, true);
         }
       } catch {}
+      if (!this.scored) {
+        // sekali waktu Herdr dibuka: level dari riwayat yang udah ada (riwayat versi lama dihitung dari isinya)
+        this.scored = true;
+        const h = await readJson(historyFile());
+        if (h) { const x = addHistory(h, [], Date.now()); this.showLevels(x.score, x.score.trophies); }
+      }
+      let hpCfg = null;
+      try { hpCfg = shared("pixel-hq.hp"); } catch {}
+      if (hpCfg?.code === "baru") { hpCfg = { ...hpCfg, code: newCode() }; setShared("pixel-hq.hp", hpCfg); } // HUBUNGKAN HP di dialog
+      const hpOn = this.hp.sync(typeof hpCfg?.code === "string" ? hpCfg.code : null, Date.now());
       const raw = await readTextFile(file()).catch(() => null);
       let d;
       if (raw) { try { d = JSON.parse(raw); } catch { return false; } } // file rusak: jangan ditimpa
@@ -447,7 +534,12 @@ export class KanbanEngine {
       const claimed = new Set(d.tasks.filter((t) => t.agent && ((t.column === "doing" && !t.failed) || t.restore?.length)).map((t) => t.agent));
       let changed = false;
       const note = (t, n) => { if (t.note !== n) { t.note = n; changed = true; } };
-      const tell = (n) => { try { notify(n); } catch {} this.phone(n); };
+      const tell = (n, quiet = false) => {
+        try { notify(n); } catch {}
+        this.phone(n);
+        // `quiet`: aplikasi HP udah tahu sendiri dari kartunya (staf nanya balik)
+        if (hpOn && !quiet && this.away(hpCfg.mode)) this.news = [...this.news, { t: n.title, b: String(n.body ?? "").slice(0, 200), l: n.level ?? "info" }].slice(-10);
+      };
       // task berhenti (kelar, gagal, dihentikan): model/effort staf yang sempat diganti dikembalikan
       const giveBack = (t) => { const back = backOf(t); if (t.agent && back.length) t.restore = back; };
       const fail = (t, why) => {
@@ -474,6 +566,8 @@ export class KanbanEngine {
         const tabs = new Set((s?.tabs ?? []).map((x) => x.id));
         return pns.find((p) => tabs.has(p.tab) && p.cwd)?.cwd ?? null;
       };
+      // folder repo buat space itu. Folder kerja agent-nya ikut dicoba: di Windows, repo di WSL cuma ketahuan dari situ.
+      const repoDir = (t) => firstRepo([spaceCwd(t), ...ag.filter((a) => a.space === t.space && !inWorktree(a)).map((a) => cwdOf(a.address))], machineOf(t));
       // biaya/token task = angka sesi staf sekarang dikurangi angka waktu task dikirim (sesi baru = mulai dari 0)
       const trackMeter = (t) => {
         if (!t.agent || t.costStart == null) return;
@@ -539,7 +633,8 @@ export class KanbanEngine {
         return k?.installed && k.run?.length ? k.run : null;
       };
       const openAgent = (t, argv, prompt, folder) => {
-        run("tab.new", { space: t.space, name: t.title.slice(0, 40), argv, task: prompt, ...(folder ? { folder } : {}) });
+        const wsl = String(folder ?? "").startsWith("/") && !machineOf(t) && window()?.platform === "windows";
+        run("tab.new", { space: t.space, name: t.title.slice(0, 40), ...(wsl ? { argv: wslArgv(argv, folder, prompt) } : { argv, task: prompt, ...(folder ? { folder } : {}) }) });
         t.sentAt = now; t.byTab = t.title.slice(0, 40); changed = true;
         t.oldPanes = ag.filter((x) => x.space === t.space && x.tab_name === t.byTab).map((x) => x.pane);
       };
@@ -553,6 +648,25 @@ export class KanbanEngine {
         if (g) t.git = g;
       };
 
+      // perintah dari aplikasi HP. Tiap perintah terikat ke satu pertanyaan / satu kali jalan, yang udah lewat ditolak.
+      for (const c of hpOn ? this.hp.take() : []) {
+        this.hpStatus(now);
+        if (c.c === "sync") { this.hpForce = true; continue; }
+        const t = byId.get(c.i), a = t?.agent ? ag.find((x) => x.address === t.agent) : null;
+        const ack = (m, ok = false) => { this.acks = [...this.acks, { id: c.id, ok, m }].slice(-10); };
+        if (!t) { ack("Task-nya udah dihapus"); continue; }
+        if (c.c === "stop") {
+          if (t.column !== "doing" || t.failed || !t.sentAt || t.sentAt !== c.k) { ack("Task-nya udah gak jalan"); continue; }
+          t.stopWanted = true; changed = true; ack("Dihentikan", true); continue;
+        }
+        if (t.column !== "doing" || !t.asking || t.failed || (t.resultAt ?? 0) !== c.k || t.answered === c.k) { ack("Pertanyaannya udah lewat"); continue; }
+        if (c.c === "kelar") { endAsking(t); done(t, a, "Kamu tandai kelar dari HP"); ack("Ditandai kelar", true); continue; }
+        if (!a) { ack("Stafnya udah gak ada"); continue; }
+        const r = a.status === "working" ? null : await hc(["send", a.address, c.x]).catch(() => null);
+        if (r?.code !== 0) { ack(a.status === "working" ? `${name(a)} udah kerja lagi` : "Gagal kirim ke terminal staf"); continue; }
+        t.answered = c.k; changed = true; note(t, `Dijawab dari HP: ${c.x.replace(/\s+/g, " ").slice(0, 80)}`); ack(`Dikirim ke ${name(a)}`, true);
+      }
+
       // jadwal: yang jamnya tiba pindah ke "Sedang dikerjakan"; jadwal berulang menjalankan salinannya
       let copies = 0;
       for (const t of d.tasks.filter((x) => x.column === "todo")) {
@@ -565,7 +679,35 @@ export class KanbanEngine {
         } else if (due) {
           t.column = "doing"; t.startedAt = now; delete t.startAt; delete t.atTime; delete t.repeat; delete t.runNow;
           note(t, "Mulai sesuai jadwal, nunggu dikirim…"); changed = true;
+        } else if (t.spare) {
+          const dep = t.after ? byId.get(t.after) : null;
+          const why = spareWait(await this.state(USAGE, 20000), now)
+            || (d.tasks.some((o) => o.fromSpare && o.column === "doing" && !o.failed) ? "Sisa kuota: nunggu task sisa kuota yang lagi jalan" : "")
+            || (dep && dep.column !== "done" ? `Nunggu "${dep.title.slice(0, 30)}" kelar dulu` : "");
+          if (why) { note(t, why); continue; }
+          delete t.spare; t.fromSpare = true; t.column = "doing"; t.startedAt = now; changed = true;
+          note(t, "Pakai sisa kuota minggu ini, nunggu dikirim…");
         }
+      }
+
+      // PECAH: Claude memecah satu task Antrean jadi rencana (t.plan). Kamu yang memutuskan jadi masuk atau gak, di dialog.
+      for (const t of d.tasks) {
+        if (!t.splitWanted) continue;
+        if (t.column !== "todo") { delete t.splitWanted; changed = true; continue; }
+        const key = `${t.id}:pecah`;
+        let job = this.checks.get(key);
+        if (!job) {
+          if (hold) { delete t.splitWanted; t.planErr = `usage ${hold.label} ${hold.used}%`; note(t, `Gak bisa dipecah: ${t.planErr}`); continue; }
+          const m = machineOf(t), top = await repoDir(t) ?? spaceCwd(t) ?? (m ? null : home());
+          job = this.startJob(key, planCommand(t, top, window()?.platform, m), m);
+        }
+        if (!job.done) { note(t, `Dipecah Claude jadi beberapa task (${fmtDur(now - job.at)})`); continue; }
+        this.checks.delete(key);
+        const r = parsePlan(job.result);
+        delete t.splitWanted; delete t.planErr; changed = true;
+        if (r.cost) t.planCost = Math.round(((t.planCost ?? 0) + r.cost) * 10000) / 10000;
+        if (r.plan) { t.plan = r.plan; note(t, `Rencana ${r.plan.length} task siap, periksa dulu`); tell({ title: "Rencana siap diperiksa", body: `${t.title}: ${r.plan.length} task`, level: "info", action: { name: "mod.open", args: { name: "company-kanban" } } }); }
+        else { t.planErr = r.why; note(t, `Gak bisa dipecah: ${r.why}`); }
       }
 
       for (const t of d.tasks.filter((x) => x.column === "doing" && !x.failed).sort(sortTasks)) {
@@ -650,7 +792,7 @@ export class KanbanEngine {
             if (!argv) { fail(t, `${t.appName ?? t.app} gak terpasang di sini`); continue; }
             if (wt) {
               try {
-                const w = await makeWorktree(spaceCwd(t), t, machineOf(t));
+                const w = await makeWorktree(await repoDir(t) ?? spaceCwd(t), t, machineOf(t));
                 t.wtPath = w.path; t.wtBranch = w.branch; folder = w.path; changed = true;
                 if (!w.reused) { t.wtRepo = w.repo; if (w.base) t.wtBase = w.base; else delete t.wtBase; }
               } catch (e) { fail(t, `Worktree gagal: ${e?.message ?? e}`); continue; }
@@ -791,7 +933,7 @@ export class KanbanEngine {
               delete t.notifyDone; delete t.finishedAt; delete t.checkWanted; delete t.idleAt; t.column = "doing"; t.asking = true; t.askingSince = now;
               t.choices = answerChoices(text);
               note(t, `${a ? name(a) : "Staf"} nanya balik, nunggu jawaban kamu`);
-              tell({ title: "Staf nanya balik", body: `${t.title}: ${lastLine(text).slice(0, 140)}`, level: "warning", timeout: 20000, action: { name: "mod.open", args: { name: "company-kanban" } } });
+              tell({ title: "Staf nanya balik", body: `${t.title}: ${lastLine(text).slice(0, 140)}`, level: "warning", timeout: 20000, action: { name: "mod.open", args: { name: "company-kanban" } } }, true);
             }
           } else if (a && (!hook || now - since > SCREEN_AFTER)) {
             const text = await this.screen(t.agent);
@@ -874,6 +1016,50 @@ export class KanbanEngine {
       }
       if (this.merge?.done && !d.tasks.some((t) => t.id === this.merge.id && t.merging)) this.merge = null; // task-nya keburu dihapus/dipindah
 
+      // BUAT PR: branch-nya di-push dan PR dibuka, di belakang. Sesudah itu keadaan PR dan CI-nya dicek tiap 2 menit (butuh gh).
+      for (const t of d.tasks) {
+        if (!t.wtPath || (t.column !== "done" && !(t.failed && t.trashWanted)) || t.resultWanted) continue;
+        const m = machineOf(t), a = t.agent ? ag.find((x) => x.address === t.agent && inside(cwdOf(x.address), t.wtPath)) : null;
+        const no = (text) => { t.mergeErr = true; changed = true; note(t, text); tell({ title: "Kanban", body: `${t.title}: ${text}`, level: "warning", timeout: 15000 }); };
+        if (t.trashWanted) {
+          if (a && !isFree(a)) { delete t.trashWanted; no(`Worktree belum dibuang: ${name(a)} masih kerja di situ`); continue; }
+          if (a) { run("pane.close", { pane: a.pane }); changed = true; continue; } // tunggu tab-nya tertutup dulu
+          const left = await discardWorktree(t.wtRepo, t.wtPath, t.wtBranch, m);
+          changed = true;
+          if (left && (t.trashTries ?? 0) < 3) { t.trashTries = (t.trashTries ?? 0) + 1; continue; }
+          delete t.trashWanted; delete t.trashTries;
+          if (left) no(`Worktree belum kebuang: ${left}`);
+          else { for (const k of ["wtPath", "wtBranch", "wtRepo", "wtBase", "git"]) delete t[k]; t.trashed = true; note(t, "Worktree dan branch-nya udah dibuang"); }
+          continue;
+        }
+        if (t.prWanted || t.prBusy) {
+          if (a && !isFree(a)) { delete t.prWanted; delete t.prBusy; no(`PR belum dibuat: ${name(a)} masih kerja di worktree-nya`); continue; }
+          if (this.pr?.id !== t.id) {
+            if (this.pr) { note(t, "Nunggu PR lain kelar dibuat…"); continue; }
+            const job = this.pr = { id: t.id, done: false, result: null };
+            openPr({ ...t }, m).then((r) => r, (e) => ({ error: String(e?.message ?? e) })).then((r) => { job.done = true; job.result = r; });
+            delete t.prWanted; delete t.mergeErr; t.prBusy = true; changed = true; note(t, "Push branch dan buat PR…");
+            continue;
+          }
+          if (!this.pr.done) continue;
+          const r = this.pr.result;
+          this.pr = null; delete t.prBusy; changed = true;
+          if (r.error) { no(`PR belum dibuat: ${r.error}`); continue; }
+          t.prUrl = r.url; if (r.draft) t.prDraft = true; else delete t.prDraft;
+          note(t, r.draft ? `Branch udah di-push${r.why ? ` (gh: ${r.why})` : ""}. Klik BUKA PR buat bikin PR-nya di browser` : "PR udah dibuat");
+          tell({ title: r.draft ? "Branch udah di-push" : "PR udah dibuat", body: t.title, level: "success" });
+          continue;
+        }
+        if (!t.prUrl || t.prDraft || t.prState === "MERGED" || t.prState === "CLOSED" || now - (this.prAt.get(t.id) ?? 0) < 120000) continue;
+        this.prAt.set(t.id, now);
+        const st = await prState(t.prUrl, t.wtPath, m);
+        if (!st || (st.state === t.prState && st.ci === (t.prCi ?? ""))) continue;
+        if (st.ci === "gagal" && t.prCi !== "gagal") tell({ title: "CI gagal di PR", body: t.title, level: "error", timeout: 15000 });
+        if (st.state === "MERGED") tell({ title: "PR udah digabung", body: t.title, level: "success" });
+        t.prState = st.state; t.prCi = st.ci; changed = true;
+      }
+      if (this.pr?.done && !d.tasks.some((t) => t.id === this.pr.id && t.prBusy)) this.pr = null;
+
       // riwayat buat rekap: task yang kelar (sekali per kali jalan) dan yang gagal/dihentikan
       const logs = [];
       for (const t of d.tasks) {
@@ -893,7 +1079,7 @@ export class KanbanEngine {
       }
 
       // cek yang task-nya udah gak ngecek (dihentikan, dihapus, dipindah): lupakan hasilnya
-      for (const k of [...this.checks.keys()]) if (!d.tasks.some((t) => (t.checking || t.reviewing) && k.startsWith(`${t.id}:${t.sentAt}:`))) this.checks.delete(k);
+      for (const k of [...this.checks.keys()]) if (!d.tasks.some((t) => ((t.checking || t.reviewing) && k.startsWith(`${t.id}:${t.sentAt}:`)) || (t.splitWanted && k === `${t.id}:pecah`))) this.checks.delete(k);
       const live = (x) => x.column === "doing" && !x.failed;
       this.counts = {
         todo: d.tasks.filter((x) => x.column === "todo").length,
@@ -904,6 +1090,7 @@ export class KanbanEngine {
         checking: d.tasks.filter((x) => live(x) && (x.checking || x.checkWanted || x.reviewing)).length,
       };
       if (changed) await this.save(raw, d, before);
+      if (hpOn) { this.sendHp(d.tasks, hpCfg, now).then(() => this.hpStatus(), () => {}); }
       return changed;
     } finally { this.busy = false; }
   }

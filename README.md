@@ -21,6 +21,10 @@ antarmuka berbahasa Indonesia santai, papan kanban yang bisa menyuruh agent kerj
 | Kanban yang **tahu kapan berhenti**: task ditahan kalau usage Claude hampir habis, kartu **PERLU JAWABAN** kalau staf nanya balik, batas waktu yang bisa menghentikan agent, dan biaya/token per task | `company-status/kanban.js`, `company-kanban` |
 | Kanban yang **bisa ditinggal** (2.8): **CEK** otomatis setelah agent berhenti (gagal = agent disuruh benerin), **jawab dari kartu**, **worktree** per task dan ringkasan **diff**, **bawa hasil** task sebelumnya, **batas biaya**, **jadwal** (jam mulai, tiap hari, hari kerja) dan **template** | `company-status/kanban.js`, `company-kanban` |
 | Kanban yang **membereskan sendiri** (2.9): [**REVIEW**](#review-otomatis) oleh Claude kedua (bisa dinyalakan/dimatikan), [**GABUNG**](#gabung-hasil-worktree) hasil worktree ke branch asalnya, dan pilihan **AGENT** per task (Codex, OpenCode, dll.) | `company-status/kanban-review.js`, `company-status/kanban-git.js`, `company-kanban` |
+| **[Aplikasi HP Android](#aplikasi-hp-android)** (3.0): lihat papan, jawab pertanyaan agent, STOP, dan KELAR dari HP, terenkripsi dari ujung ke ujung | `android/`, `company-status/hp.js` |
+| Kanban yang **bantu merencanakan** (3.0): [**PECAH**](#pecah-jadi-beberapa-task) satu tujuan jadi beberapa task, **SISA KUOTA**, [**ADU**](#adu-dua-agent) dua agent, [**BUAT PR**](#buat-pr) dengan status CI, dan **BUANG** worktree | `company-status/kanban-plan.js`, `company-status/kanban-git.js`, `company-kanban` |
+| **Notifikasi tabrakan** (3.0): beberapa staf mengubah file yang sama di worktree berbeda, atau kerja di folder yang sama; repo di WSL juga ikut dicek | `company-agents/crew.js` |
+| **[Level staf dan piala](#level-staf-dan-piala)** (3.0) dari task yang kelar | `company-status/level.js`, `company-usage`, `company-agents` |
 | **Lanjutkan sesi** Claude Code lama dengan satu klik, dan cari prompt lama | `company-usage` |
 | **Menu nama folder** di header panel: salin jalur, terminal baru, buka di VS Code atau pengelola file | `company-pane/folder.js` |
 | **Notifikasi ke HP** (ntfy, Discord, Slack, Telegram) waktu task kelar, nanya balik, atau gagal, kalau jendela Herdr lagi gak kamu lihat | `company-status/kanban.js`, `company-kanban` |
@@ -150,7 +154,7 @@ Buka lewat tombol **KANBAN** (bar atas = panel kanan, status bar = dialog lebar)
    - **SETELAH**: task ini baru dikirim setelah task yang dipilih masuk Selesai,
    - **REVIEW**: `nyala` = hasilnya diperiksa Claude kedua (lihat [Review otomatis](#review-otomatis)),
    - **+ GAMBAR**: lampirkan gambar (lihat [Gambar di task](#gambar-di-task)),
-   - **OPSI LAIN ▾**: CEK, BIAYA MAKS, BAWA HASIL, WORKTREE, JAM dan ULANG, dan TEMPLATE (lihat bawah).
+   - **OPSI LAIN ▾**: CEK, BIAYA MAKS, BAWA HASIL, WORKTREE, JAM dan ULANG, SISA KUOTA, ADU, dan TEMPLATE (lihat bawah).
 2. **+ TAMBAH** → masuk kolom **Antrean**.
 3. **KERJAKAN ▶** → pindah ke **Sedang dikerjakan**. Mesin (jalan tiap 3 detik selama Herdr terbuka):
    - mengirim `/model` dan `/effort` bila dipilih (hanya ke sesi Claude Code), lalu task-nya, lewat `hc send`,
@@ -218,11 +222,15 @@ di tombol KANBAN.
   tetap di Antrean. **JALANKAN ▶** di kartu jadwal menjalankan salinannya sekarang juga. Kalau Herdr lagi tutup waktu
   jamnya tiba, task jalan begitu Herdr dibuka (sekali aja). KERJAKAN ▶ di task berjadwal sekali = jalan sekarang,
   jadwalnya batal.
+- **SISA KUOTA**: task nunggu di Antrean, lalu jalan sendiri di **24 jam terakhir sebelum kuota mingguan Claude reset**
+  kalau kuotanya masih di bawah 85% (yang gak kepakai hangus). Satu-satu, dan berhenti dulu kalau sesi 5 jam lewat 70%,
+  biar kamu tetap bisa kerja. Cocok buat beres-beres yang gak buru-buru. Butuh statusLine Pixel HQ (sumber angka usage).
+- **ADU**: lihat [Adu dua agent](#adu-dua-agent).
 - **TEMPLATE**: **+ JADI TEMPLATE** menyimpan isian form (namanya = judul); **TEMPLATE ▾** mengisi form dari template
   berikutnya; **HAPUS TEMPLATE** menghapus yang lagi dipilih. Disimpan di `~/.config/herdr-app/pixel-hq-kanban-templates.json`.
   Gambar lampiran gak ikut disimpan di template.
 
-Model, effort, AGENT, CEK, REVIEW, BIAYA, dan WORKTREE tetap terpilih buat task berikutnya; JAM, ULANG, dan BAWA HASIL cuma buat
+Model, effort, AGENT, CEK, REVIEW, BIAYA, dan WORKTREE tetap terpilih buat task berikutnya; JAM, ULANG, SISA KUOTA, ADU, dan BAWA HASIL cuma buat
 task yang barusan ditambah.
 
 ### Review otomatis
@@ -254,9 +262,58 @@ membereskannya (paling banyak 2 kali), lalu digabung sendiri. GABUNG ditolak, de
 lagi di branch lain, ada merge yang belum selesai, agent-nya masih kerja, atau perubahanmu yang belum di-commit ikut kena.
 Staf yang kerja di worktree gak dikasih task lain secara otomatis.
 
+**BUANG** (dua kali klik) = hasilnya gak dipakai: tab agent-nya ditutup, folder worktree dan branch-nya dihapus walau belum
+digabung.
+
+### Buat PR
+
+Tombol **BUAT PR** di samping GABUNG, buat repo yang punya remote `origin`: sisa perubahan di-commit, branch task-nya
+di-push, lalu pull request dibuka ke branch asalnya. Judulnya = judul task, isinya = detail dan HASIL agent.
+
+- Butuh [`gh`](https://cli.github.com) yang udah login. Tanpa `gh`, branch-nya tetap di-push dan **BUKA PR ▸** membuka halaman
+  "buat PR" di GitHub, GitLab, atau Bitbucket.
+- Dengan `gh`, kartunya menampilkan keadaan PR dan CI (`PR · CI lolos`), dicek tiap 2 menit. CI gagal = notifikasi.
+- Push gak bisa menanyakan password: pakai SSH key atau credential helper.
+
+### Pecah jadi beberapa task
+
+Tombol **PECAH** di kartu Antrean: Claude membaca kode di folder space itu (cuma alat baca), lalu memecah task-nya jadi
+beberapa task kecil. Rencananya tampil di kartu dulu. Buang yang gak perlu dengan **×**, lalu **MASUKKAN n TASK** ke Antrean
+atau **KERJAKAN SEMUA ▶**. Pilihan kartu asalnya (model, worktree, CEK, REVIEW, gambar) ikut ke semua task, dan yang harus
+berurutan disambung lewat SETELAH + BAWA HASIL. Dengan WORKTREE, task lanjutan mulai dari branch repo utama: GABUNG dulu
+task sebelumnya kalau kodenya dibutuhkan.
+
+### Adu dua agent
+
+**ADU: lawan …** di OPSI LAIN membuat dua kartu dari satu task: satu dikerjakan agent yang kamu pilih, satu lagi oleh lawannya
+(agent lain yang terpasang, atau Claude dengan model lain), masing-masing di worktree sendiri. Setelah kelar, bandingkan
+**DIFF ▸**-nya. **PILIH INI ✓** menggabungkan yang menang dan menghentikan lawannya, **BUANG** menghapus worktree yang kalah.
+Pemakaiannya dobel.
+
+### Aplikasi HP (Android)
+
+Lihat papan dan jawab agent dari HP, dari mana aja, tanpa buka port atau satu jaringan Wi-Fi.
+
+1. Kirim [`android/dist/pixel-hq-hp.apk`](android/dist/pixel-hq-hp.apk) ke HP (Android 8 ke atas) lalu pasang. Android bakal minta
+   izin memasang dari sumber itu, soalnya aplikasinya bukan dari Play Store.
+2. Di komputer: **KANBAN → HP → HUBUNGKAN HP**, lalu ketik kodenya di aplikasi.
+3. Izinkan notifikasi, dan izinkan tetap tersambung waktu HP tidur (ada tombolnya di aplikasi).
+
+Staf nanya balik = HP bunyi, dan bisa dijawab **langsung dari notifikasinya**. Di aplikasinya ada tombol pilihan, kotak jawaban,
+**KELAR**, dan **STOP**. Bawaannya HP cuma bunyi kalau jendela Herdr lagi gak kamu lihat (**KIRIM** di dialog HP); papannya
+selalu diperbarui. Komputernya harus nyala dan Herdr terbuka; jawaban yang dikirim waktu Herdr tutup dikerjakan begitu dibuka lagi
+(sampai 12 jam). Yang bisa dijawab cuma kartu kanban, bukan terminal lain.
+
+**Keamanan.** Pesannya lewat [ntfy.sh](https://ntfy.sh), tapi dienkripsi dulu pakai kode hubung (128 bit), jadi server cuma melihat
+teks acak. Yang punya kodenya bisa membaca papan dan menyuruh agent: jangan dibagikan. HP hilang = **PUTUSKAN** di dialog HP,
+kodenya langsung gak berlaku. Fitur ini mati sampai kamu klik HUBUNGKAN HP. ntfy.sh membatasi sekitar 250 pesan sehari; kalau kena,
+dialog HP menampilkannya dan papan dikirim lagi nanti.
+
+Bangun sendiri: `android/build.sh` (JDK 17 dan Android SDK, tanpa gradle).
+
 ### Notifikasi ke HP
 
-Tombol **HP** di atas papan membuka pengaturannya. Isi alamatnya, lalu **SIMPAN** dan **TES**:
+Bagian kedua di dialog **HP**, buat yang gak pakai aplikasinya. Isi alamatnya, lalu **SIMPAN** dan **TES**:
 
 - **ntfy** (paling gampang): pasang app ntfy di HP, langganan topik yang susah ditebak, lalu isi
   `https://ntfy.sh/<topik>` (atau server ntfy sendiri).
@@ -279,6 +336,13 @@ di folder yang kamu pilih. **IMPOR** mengambil task dari file JSON ekspor: task 
 space dicocokkan lewat nama, dan task yang tadinya jalan masuk Antrean dulu.
 
 Data task ada di `~/.config/herdr-app/pixel-hq-kanban.json` (per komputer, tidak ikut repo).
+
+### Level staf dan piala
+
+Tiap task yang kelar memberi stafnya XP: 10, ditambah 5 kalau CEK lolos, 5 kalau REVIEW lolos, dan 3 kalau gak pernah disuruh
+benerin. Levelnya tampil di tooltip meja dan di tabel PER STAF di REKAP. Piala dipajang di jendela kantor: task pertama, 10 task
+kelar dalam sehari, 10 task lolos review berturut-turut, 20 task tanpa gagal, dan 100 task. XP ikut nama staf dan gak
+turun waktu riwayat lama dibuang.
 
 ### Gambar di task
 
@@ -308,6 +372,7 @@ pixel-hq-task -k --cek "npm test" --biaya 2 --hentikan "Perbaiki bug login"   # 
 pixel-hq-task -k --worktree "Fitur export CSV"             # worktree dan branch sendiri
 pixel-hq-task -k --review --agent codex "Rapikan modul auth"  # dikerjain Codex, direview Claude
 pixel-hq-task --jam 09:00 --ulang kerja "Cek dependensi"   # jadwal tiap hari kerja jam 09:00
+pixel-hq-task --sisa "Rapikan dokumentasi"                 # pakai sisa kuota sebelum reset mingguan
 pixel-hq-task -h                                           # semua pilihan
 ```
 
@@ -325,6 +390,7 @@ git diff | pixel-hq-task -K -Stdin "Review perubahan ini"
 pixel-hq-task -Kerjakan -Cek "npm test" -Biaya 2 -Worktree "Perbaiki bug login"
 pixel-hq-task -Kerjakan -Review -Agent codex "Rapikan modul auth"
 pixel-hq-task -Jam 09:00 -Ulang kerja "Cek dependensi"
+pixel-hq-task -Sisa "Rapikan dokumentasi"
 ```
 
 Yang update lewat tombol update (bukan `install.sh`) belum punya perintah `pixel-hq-task` di PATH: jalankan installer
@@ -596,12 +662,15 @@ Tiap push dan pull request menjalankan [GitHub Actions](.github/workflows/tes.ym
     JSON valid, file yang dipakai beberapa mod (`state.js`, `budget.js`, `clipimg.js`) sama,
   - tes JavaScript mod di gjs (`tests/run-js.sh`): mesin kanban (termasuk gambar lampiran, CEK, REVIEW, jadwal, worktree, GABUNG dengan git sungguhan, diff,
     notifikasi HP, rekap, mesin lain), baca state dari WSL, jatah harian, dialog kanban, updater,
-    pratinjau tempelan (termasuk perkiraan token dari contoh dokumentasi API),
+    pratinjau tempelan (termasuk perkiraan token dari contoh dokumentasi API), dan fitur 3.0 (`v30.test.js`),
   - pasang dan copot di home tiruan (`tests/linux-install.sh`): install, statusLine, hook Stop, `pixel-hq-task`,
     doctor, `--restore`, `--purge`.
 - **Windows** (Windows PowerShell 5.1 di runner Windows GitHub, `tests/windows.ps1`):
   - sintaks, ASCII, dan CRLF semua `.ps1`/`.cmd`,
   - lalu alur yang sama dengan Linux, termasuk `pixel-hq-task` lewat PATH dan `uninstall.cmd`.
+
+Yang belum ikut di GitHub Actions: `android/tes.sh` (enkripsi dan sambungan aplikasi HP di JVM, dibandingkan dengan contoh
+yang sama di sisi mod). Jalankan sendiri kalau mengubah `android/` atau `hp.js`; butuh JDK 17.
 
 Semuanya bisa dijalankan sendiri dengan perintah di atas (tes JS butuh `gjs`). Tes gak menyentuh Herdr dan Claude Code
 yang terpasang: semuanya pakai folder home sementara yang dihapus setelahnya.
@@ -617,6 +686,7 @@ install.sh / uninstall.sh pasang, copot, pulihkan (Linux/macOS)
 install.cmd, install.ps1  pemasang Windows
 uninstall.cmd, .ps1       copot dan pulihkan di Windows
 doctor.sh, doctor.cmd     diagnosa pemasangan (mods/company-agents/pixel-hq-doctor.*)
+android/                  aplikasi HP: sumber, build.sh, dan dist/pixel-hq-hp.apk
 tests/                    tes otomatis (lihat bagian Tes)
 docs/                     gambar README
 ```
@@ -624,13 +694,15 @@ docs/                     gambar README
 ## Peringatan
 
 - Fitur kanban, usage, dan nama staf diuji di Linux (WSL2 dan Linux desktop). Pesan `MESA/EGL` di WSL itu noise GPU, bukan error.
-- Installer Windows diuji di Windows 11 (PowerShell 5.1) dengan folder home tiruan: backup, salin mod, statusLine, dan hook
-  (termasuk lewat Git Bash, cmd, dan PowerShell), tapi belum di sesi Claude Code sungguhan.
-- **Versi Windows untuk HASIL kerja, riwayat usage, token/biaya per staf, hotkey, `pixel-hq-task.ps1`, dan `uninstall.ps1` belum dicoba di Windows.**
-- Fitur 2.8 (CEK, worktree, diff, notifikasi HP, rekap, mesin lain) diuji lewat tes otomatis dan tampilan dialognya dicek
-  di Herdr Linux, tapi belum dipakai seharian. Di Windows dengan Claude Code di WSL, DIFF dan WORKTREE belum jalan
-  (git-nya dipanggil dari sisi Windows); CEK jalan lewat `wsl.exe` di distro bawaan.
-  Kodenya mengikuti versi Linux, tapi belum pernah dijalankan di PowerShell. Kalau ada yang error, kabari lewat issue.
+- Skrip Windows (installer, statusLine, hook, `pixel-hq-task.ps1`, doctor, uninstaller) dites di Windows PowerShell 5.1 dengan
+  folder home tiruan (`tests/windows.ps1`).
+- **Herdr di Windows dengan Claude Code di WSL**: git kanban (WORKTREE, DIFF, GABUNG, BUAT PR) dijalankan lewat `wsl.exe`. Bagian git-nya
+  dites dari Windows ke repo WSL sungguhan; membuka tab agent-nya di worktree WSL baru dites per bagian. Folder repo-nya diambil dari
+  agent yang lagi terbuka di space itu, jadi buka satu Claude di repo-nya dulu.
+- **Aplikasi HP** belum dites di HP atau emulator sungguhan. Yang udah: enkripsi dan sambungannya, bolak-balik dengan Herdr Linux lewat
+  server ntfy tiruan, dan pemeriksaan Android lint. Beberapa merek HP (Xiaomi, Oppo, Vivo, dll.) mematikan aplikasi di latar
+  belakang: kalau notifikasinya telat, izinkan autostart buat Pixel HQ di pengaturan HP.
+- BUAT PR dengan `gh` dites dengan `gh` tiruan, dan push-nya ke repo git lokal; belum ke GitHub sungguhan.
 - Pratinjau gambar tempel dan tampilan gambar di kanban diuji di Herdr Linux (GNOME Wayland, xclip lewat XWayland);
   pembaca kotak input diuji dengan layar Claude Code sungguhan. Pratinjau teks tempel dan hotkey `Ctrl+Shift+I` baru
   diuji per bagian (pembacaan layar, clipboard, dan pengembalian gambar ke clipboard), belum ujung ke ujung.

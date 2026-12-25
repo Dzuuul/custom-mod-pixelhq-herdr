@@ -72,6 +72,7 @@ def main(argv=None) -> int:
     ap.add_argument("-w", "--worktree", action="store_true", help="dikerjain agent baru di git worktree dan branch sendiri")
     ap.add_argument("-r", "--review", action="store_true", help="setelah kelar, Claude kedua mencari bug di perubahannya")
     ap.add_argument("-a", "--agent", default="", metavar="NAMA", help="agent yang ngerjain: claude, codex, opencode, gemini, antigravity, ...")
+    ap.add_argument("--sisa", action="store_true", help="jalan sendiri di hari terakhir sebelum kuota mingguan Claude reset, kalau kuotanya masih ada")
     ap.add_argument("--jam", metavar="HH:MM", help="jam mulai: task nunggu di Antrean sampai jam itu")
     ap.add_argument("--ulang", choices=["harian", "kerja"], help="jadikan jadwal: tiap hari, atau hari kerja (Sen-Jum), di --jam")
     a = ap.parse_args(argv)
@@ -96,6 +97,8 @@ def main(argv=None) -> int:
         ap.error("--ulang butuh --jam")
     if a.agent and not re.fullmatch(r"[a-z0-9_-]{1,40}", a.agent):
         ap.error("--agent pakai nama pendeknya, mis. codex")
+    if a.sisa and (jam or a.kerjakan):
+        ap.error("--sisa gak bisa bareng --jam atau --kerjakan (task-nya nunggu sisa kuota di Antrean)")
     if jam and a.kerjakan:
         ap.error("--kerjakan gak bisa bareng --jam (task berjadwal nunggu di Antrean sampai jamnya)")
 
@@ -132,6 +135,8 @@ def main(argv=None) -> int:
         entry["review"] = True
     if a.agent:
         entry["app"] = a.agent
+    if a.sisa:
+        entry["spare"] = True
     if jam:
         entry["atTime"] = jam
         if a.ulang:

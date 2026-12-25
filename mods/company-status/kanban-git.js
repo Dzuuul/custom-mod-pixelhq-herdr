@@ -20,7 +20,8 @@ export const slugOf = (s) => String(s ?? "").normalize("NFKD").replace(/[̀-ͯ]/
 export async function makeWorktree(repoCwd, t, on) {
   const top = (await git(repoCwd, ["rev-parse", "--show-toplevel"], on))?.trim();
   if (!top) throw new Error("folder space ini bukan repo git");
-  const branch = t.wtBranch ?? `kanban/${slugOf(t.title)}-${String(t.id).slice(-4)}`;
+  // adu-<grup>: dikenali company-agents/crew.js, biar dua peserta adu gak dilaporkan "nabrak"
+  const branch = t.wtBranch ?? `kanban/${t.duel?.g ? `adu-${t.duel.g}-` : ""}${slugOf(t.title)}-${String(t.id).slice(-4)}`;
   const cut = top.lastIndexOf("/");
   const path = t.wtPath ?? `${top.slice(0, cut)}/.worktrees/${top.slice(cut + 1)}-${branch.replace(/\//g, "-")}`;
   const listed = (await git(top, ["worktree", "list", "--porcelain"], on)) ?? "";
@@ -30,6 +31,12 @@ export async function makeWorktree(repoCwd, t, on) {
   const r = await runGit(top, exists ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path], on, 60000);
   if (r.code !== 0) throw new Error((r.stderr || "git worktree add gagal").trim().split("\n").pop());
   return { path, branch, repo: top, base, reused: false };
+}
+// Folder pertama di `dirs` yang isinya repo git. Di Windows dengan Claude Code di WSL, folder space-nya cuma folder
+// PowerShell; repo yang sebenarnya ketahuan dari folder kerja agent-nya. null = gak ada.
+export async function firstRepo(dirs, on) {
+  for (const d of new Set(dirs.filter(Boolean))) if ((await git(d, ["rev-parse", "--show-toplevel"], on))?.trim()) return d;
+  return null;
 }
 // Titik awal diff: `git stash create` memotret perubahan yang belum di-commit jadi commit tanpa menyentuh apa pun
 // (gak ada ref, working tree, atau index yang berubah), jadi diff nanti cuma berisi kerjaan task ini.
@@ -60,6 +67,16 @@ const why = (r, bawaan) => {
   const lines = String(r.stderr || r.stdout || "").split("\n").map((l) => l.trim()).filter(Boolean);
   return (lines.find((l) => /^(error|fatal):/i.test(l)) ?? lines.pop() ?? bawaan).slice(0, 160);
 };
+// Agent gak selalu commit sendiri: sisa perubahannya di-commit di branch task itu. "" = beres, selain itu alasannya.
+async function commitRest(t, on) {
+  const path = t.wtPath, dirty = await git(path, ["status", "--porcelain"], on);
+  if (dirty == null) return "status git worktree gak kebaca";
+  if (!dirty.trim()) return "";
+  const add = await runGit(path, ["add", "-A"], on, 60000);
+  if (add.code !== 0) return `git add gagal: ${why(add, "")}`;
+  const c = await runGit(path, ["commit", "-m", String(t.title).split("\n")[0].slice(0, 200)], on, 300000);
+  return c.code === 0 ? "" : `commit di worktree gagal: ${why(c, "")}`;
+}
 export async function mergeWorktree(t, on) {
   const path = t.wtPath, branch = t.wtBranch;
   const merging = async (dir) => (await git(dir, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], on)) !== null;
@@ -74,15 +91,8 @@ export async function mergeWorktree(t, on) {
   if (await merging(repo)) return { error: "ada merge yang belum selesai di repo utama" };
   if (await merging(path)) return { error: "ada merge yang belum selesai di worktree" };
 
-  // agent gak selalu commit sendiri: sisa perubahannya di-commit di branch task itu
-  const dirty = await git(path, ["status", "--porcelain"], on);
-  if (dirty == null) return { error: "status git worktree gak kebaca" };
-  if (dirty.trim()) {
-    const add = await runGit(path, ["add", "-A"], on, 60000);
-    if (add.code !== 0) return { error: `git add gagal: ${why(add, "")}` };
-    const c = await runGit(path, ["commit", "-m", String(t.title).split("\n")[0].slice(0, 200)], on, 300000);
-    if (c.code !== 0) return { error: `commit di worktree gagal: ${why(c, "")}` };
-  }
+  const left = await commitRest(t, on);
+  if (left) return { error: left };
 
   const before = (await git(repo, ["rev-parse", "HEAD"], on))?.trim();
   if (!before) return { error: "repo utamanya belum punya commit" };
@@ -113,4 +123,63 @@ export async function dropWorktree(repo, path, branch, on) {
   if (r.code !== 0) return why(r, "git worktree remove gagal");
   const b = await runGit(repo, ["branch", "-d", branch], on);
   return b.code === 0 ? "" : why(b, "git branch -d gagal");
+}
+// BUANG: hasilnya gak dipakai. Folder worktree dan branch-nya dihapus walau belum digabung (dialog minta konfirmasi dulu).
+// Cuma worktree buatan kanban: foldernya harus terdaftar di repo itu dengan branch task-nya. "" = beres.
+export async function discardWorktree(repo, path, branch, on) {
+  const listed = (await git(repo, ["worktree", "list", "--porcelain"], on)) ?? "";
+  const mine = listed.split("\n\n").some((w) => w.split("\n").includes(`worktree ${path}`) && w.includes(`branch refs/heads/${branch}`));
+  if (!/^kanban\//.test(branch) || (listed.includes(`worktree ${path}\n`) && !mine)) return "worktree-nya lagi dipakai branch lain";
+  if (mine) { const r = await runGit(repo, ["worktree", "remove", "--force", path], on, 60000); if (r.code !== 0) return why(r, "git worktree remove gagal"); }
+  if ((await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], on)) === null) return "";
+  const b = await runGit(repo, ["branch", "-D", branch], on);
+  return b.code === 0 ? "" : why(b, "git branch -D gagal");
+}
+
+// BUAT PR: branch task di-push ke origin, lalu PR dibuka lewat `gh`. Tanpa gh, yang dikembalikan alamat halaman
+// "buat PR" di GitHub/GitLab (draft: true), tinggal diklik.
+export function remoteWeb(url) {
+  const m = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/(?:[^@/]+@)?|[\w.-]+@)([\w.-]+)(?::\d+(?=\/))?[:/](.+?)(?:\.git)?\/?$/.exec(String(url ?? "").trim());
+  return m && /^[\w./~-]+$/.test(m[2]) ? `https://${m[1]}/${m[2]}` : null;
+}
+export function newPrUrl(web, base, branch) {
+  const q = encodeURIComponent;
+  if (/^https:\/\/[^/]*gitlab/.test(web)) return `${web}/-/merge_requests/new?merge_request%5Bsource_branch%5D=${q(branch)}&merge_request%5Btarget_branch%5D=${q(base)}`;
+  if (/^https:\/\/[^/]*bitbucket/.test(web)) return `${web}/pull-requests/new?source=${q(branch)}&dest=${q(base)}`;
+  return `${web}/compare/${base.split("/").map(q).join("/")}...${branch.split("/").map(q).join("/")}?expand=1`;
+}
+// gh lewat shell login (PATH-nya sama dengan terminal). Argumen dikirim terpisah, gak pernah disisipkan ke teks perintah.
+const gh = (cwd, args, on, timeout = 60000) => {
+  const sh = ["-lc", 'exec gh "$@"', "sh", ...args], win = !on && window()?.platform === "windows";
+  const p = win && !cwd.startsWith("/") ? exec("gh", args, { cwd, timeout })
+    : win ? exec("wsl.exe", ["--cd", cwd, "-e", "bash", ...sh], { timeout }) : exec("sh", sh, opts({ cwd, on, timeout }));
+  return p.catch((e) => ({ code: -1, stdout: "", stderr: String(e?.message ?? e) }));
+};
+export async function openPr(t, on) {
+  const path = t.wtPath, branch = t.wtBranch, base = t.wtBase;
+  if (!base) return { error: "branch asalnya gak ketahuan" };
+  const web = remoteWeb(await git(path, ["remote", "get-url", "origin"], on));
+  if (!web) return { error: "repo ini gak punya remote origin (GitHub, GitLab, dll.)" };
+  const left = await commitRest(t, on);
+  if (left) return { error: left };
+  if ((await git(path, ["rev-list", "--count", `${base}..${branch}`], on))?.trim() === "0") return { error: `gak ada perubahan dibanding ${base}` };
+  // jangan nunggu orang ngetik password: gak ada terminalnya
+  const push = await runGit(path, ["-c", "credential.interactive=false", "-c", "core.askPass=true", "push", "-u", "origin", branch], on, 120000);
+  if (push.code !== 0) return { error: `push gagal: ${why(push, "git push gagal")}` };
+  const body = [t.detail, t.result && `**Hasil dari agent**\n\n${t.result}`].filter(Boolean).join("\n\n").slice(0, 8000) || "Dari kanban Pixel HQ.";
+  const r = await gh(path, ["pr", "create", "--base", base, "--head", branch, "--title", String(t.title).split("\n")[0].slice(0, 200), "--body", body], on);
+  const url = /https:\/\/\S+\/pull\/\d+/.exec(`${r.stdout}\n${r.stderr}`)?.[0]; // juga kalau PR-nya udah ada
+  if (url) return { url };
+  return { url: newPrUrl(web, base, branch), draft: true, why: /not found|ENOENT|No such file|127/i.test(`${r.stderr} ${r.code}`) ? "" : why(r, "") };
+}
+// Keadaan PR: { state: "OPEN"|"MERGED"|"CLOSED", ci: "lolos"|"gagal"|"jalan"|"" }, atau null kalau gak kebaca.
+export async function prState(url, cwd, on) {
+  if (!/^https:\/\/[\w./-]+\/pull\/\d+$/.test(url)) return null;
+  const r = await gh(cwd, ["pr", "view", url, "--json", "state,statusCheckRollup"], on, 30000);
+  let j; try { j = r.code === 0 ? JSON.parse(r.stdout) : null; } catch {}
+  if (typeof j?.state !== "string") return null;
+  const l = (Array.isArray(j.statusCheckRollup) ? j.statusCheckRollup : []).map((c) => String(c?.conclusion || c?.state || c?.status || "").toUpperCase());
+  const bad = l.some((c) => ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(c));
+  const wait = l.some((c) => !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c));
+  return { state: j.state, ci: bad ? "gagal" : wait ? "jalan" : l.length ? "lolos" : "" };
 }

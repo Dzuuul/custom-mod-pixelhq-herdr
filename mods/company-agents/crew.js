@@ -16,21 +16,32 @@ const parseStatus = (out) => {
   return files;
 };
 
-// Where is each desk working? items: [{ address, cwd }] -> Map(address -> { cwd, top, common, files }).
+// Where is each desk working? items: [{ address, cwd, distro }] -> Map(address -> { cwd, top, common, files }).
 // `top` is the worktree's root (null when the folder is not in a git repo); `common` identifies the repo, shared by all its worktrees.
+// distro: null = this computer; a WSL distro's name ("" = the default one) = git runs in there, in a single wsl.exe call per folder.
+const WSL_GIT = 'top=$(git rev-parse --show-toplevel) && printf "%s\\n" "$top" && git rev-parse --path-format=absolute --git-common-dir && git -C "$top" status --porcelain=v1';
 export async function snapshot(exec, items) {
-  const byCwd = new Map();
-  for (const it of items) if (it.cwd && !byCwd.has(it.cwd)) byCwd.set(it.cwd, null);
-  await Promise.all([...byCwd.keys()].map(async (cwd) => {
+  const key = (it) => (it.distro == null ? it.cwd : `wsl:${it.distro}:${it.cwd}`), none = { top: null, common: null, files: new Set() };
+  const folders = new Map(items.filter((it) => it.cwd).map((it) => [key(it), it])), found = new Map();
+  await Promise.all([...folders].map(async ([k, { cwd, distro }]) => {
+    if (distro != null) {
+      const r = await exec("wsl.exe", [...(distro ? ["-d", distro] : []), "--cd", cwd, "-e", "sh", "-c", WSL_GIT], { timeout: 15000 }).catch(() => null);
+      if (r?.code !== 0) return;
+      const [top, common, ...rest] = r.stdout.split("\n");
+      found.set(k, { top: `wsl:${distro}:${top}`, common: `wsl:${distro}:${common}`, files: parseStatus(rest.join("\n")) });
+      return;
+    }
     const top = (await run(exec, cwd, ["rev-parse", "--show-toplevel"]))?.trim() || null;
-    if (!top) { byCwd.set(cwd, { top: null, common: null, files: new Set() }); return; }
+    if (!top) return;
     let common = (await run(exec, cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]))?.trim();
     if (!common) common = (await run(exec, cwd, ["rev-parse", "--git-common-dir"]))?.trim();
-    const files = parseStatus(await run(exec, top, ["status", "--porcelain=v1"]));
-    byCwd.set(cwd, { top, common: common || top, files });
+    found.set(k, { top, common: common || top, files: parseStatus(await run(exec, top, ["status", "--porcelain=v1"])) });
   }));
-  return new Map(items.map((it) => [it.address, { cwd: it.cwd, ...(byCwd.get(it.cwd) ?? { top: null, common: null, files: new Set() }) }]));
+  return new Map(items.map((it) => [it.address, { cwd: key(it), ...(found.get(key(it)) ?? none) }]));
 }
+
+// ADU di kanban: dua agent sengaja ngerjain task yang sama di worktree kanban-adu-<grup>-..., jadi bukan tabrakan.
+const duelOf = (top) => /-kanban-adu-([a-z0-9]+)-[^/]*$/.exec(top)?.[1];
 
 // Two kinds of trouble, as Map(address -> { kind, others: [address], files: [path] }):
 //  "file":   two worktrees of the same repo both changed the same file, so one of them will have to merge.
@@ -53,12 +64,30 @@ export function clashes(snap, isWorking) {
       if (A.top && B.top) {
         if (A.common !== B.common) continue;
         if (A.top === B.top) { if (isWorking(a) && isWorking(b)) note(a, b, "folder", [...A.files].filter((f) => B.files.has(f))); continue; }
+        if (duelOf(A.top) && duelOf(A.top) === duelOf(B.top)) continue;
         const hit = [...A.files].filter((f) => B.files.has(f));
         if (hit.length) note(a, b, "file", hit);
       } else if (!A.top && !B.top && A.cwd && A.cwd === B.cwd && isWorking(a) && isWorking(b)) note(a, b, "folder", []);
     }
   }
   return out;
+}
+
+// Tabrakan yang belum dikabarkan, satu entri per jenis: [{ kind, who: [address], files }]. `told` (Set) diperbarui.
+// "file" yang udah beres lalu kejadian lagi dikabari lagi; "folder" cukup sekali per pasangan, soalnya muncul-hilang
+// tiap kali dua staf kebetulan kerja barengan.
+export function newClashes(clash, told) {
+  const now = new Map(), out = new Map();
+  for (const [a, c] of clash) for (const b of c.others) if (a < b) now.set(`${c.kind}|${a}|${b}`, { a, b, kind: c.kind, files: c.files });
+  for (const k of [...told]) if (k.startsWith("file|") && !now.has(k)) told.delete(k);
+  for (const [k, x] of now) {
+    if (told.has(k)) continue;
+    told.add(k);
+    const e = out.get(x.kind) ?? { kind: x.kind, who: [], files: [] };
+    e.who = [...new Set([...e.who, x.a, x.b])]; e.files = [...new Set([...e.files, ...x.files])];
+    out.set(x.kind, e);
+  }
+  return [...out.values()];
 }
 
 // A new staff member gets their own worktree and branch, named after the ticket:

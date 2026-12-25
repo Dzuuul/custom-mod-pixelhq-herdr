@@ -10,7 +10,7 @@ import { scene, sceneLayout, yHorizon } from "./scene.js";
 import { Editor } from "./editor.js";
 import { checkPixelHqUpdate, executePixelHqUpdate } from "./updater.js";
 import { assignNames } from "./names.js";
-import { snapshot, clashes, hire, agentTaskArgv } from "./crew.js";
+import { snapshot, clashes, newClashes, hire, agentTaskArgv } from "./crew.js";
 import { readState } from "./state.js";
 import { teamKey, wslDistro, rememberTeam, openSpec, addTopic, pushHistory, standupText, spent } from "./team.js";
 import { contextAlerts } from "./tools.js";
@@ -433,6 +433,8 @@ export default class Agents extends View {
     // Who is about to step on whom: every few seconds, ask git what each desk has changed.
     this.clash = new Map();
     this.clashSig = "";
+    this.clashTold = new Set(); // tabrakan yang udah dikabarkan
+    this.wslGit = { at: 0, sig: "", snap: new Map() };
     this.scanning = false;
     this.scan(cx);
     cx.timer.every(6000, (cx) => this.scan(cx));
@@ -1083,14 +1085,25 @@ export default class Agents extends View {
     try {
       const remote = new Set(spaces().filter((x) => x.machine).map((x) => x.id));
       const paneBy = new Map(panes().map((p) => [p.pane, p]));
-      // Terminal WSL dilewati: folder panenya cuma folder PowerShell (sama semua), jadi bakal kebaca "folder sama" padahal bukan.
-      const wsl = new Set(terminals().filter((k) => wslDistro(k) != null).map((k) => k.address));
-      const ags = agents().filter((a) => !remote.has(a.space) && !wsl.has(a.address));
-      const snap = await snapshot(exec, ags.map((a) => ({ address: a.address, cwd: paneBy.get(a.pane)?.cwd })).filter((i) => i.cwd));
+      // Di WSL, folder pane cuma folder PowerShell yang menjalankan wsl.exe: cuma label dari statusline yang dipercaya.
+      const terms = new Map(terminals().map((k) => [k.address, k]));
+      const ags = agents().filter((a) => !remote.has(a.space));
+      const items = ags.map((a) => { const k = terms.get(a.address), distro = wslDistro(k); return { address: a.address, distro, cwd: distro == null ? paneBy.get(a.pane)?.cwd : k?.labels?.["agent.cwd"] }; }).filter((i) => i.cwd);
+      const snap = await snapshot(exec, items.filter((i) => i.distro == null));
+      // satu wsl.exe per folder: cukup tiap 20 detik, dan cuma kalau ada dua staf atau lebih di WSL
+      const inWsl = items.filter((i) => i.distro != null), sig0 = JSON.stringify(inWsl);
+      if (inWsl.length > 1 && (sig0 !== this.wslGit.sig || Date.now() - this.wslGit.at > 20000)) this.wslGit = { at: Date.now(), sig: sig0, snap: await snapshot(exec, inWsl) };
+      if (inWsl.length > 1) for (const [k, v] of this.wslGit.snap) snap.set(k, v);
       const status = new Map(ags.map((a) => [a.address, a.status]));
       const next = clashes(snap, (addr) => status.get(addr) === "working");
       const sig = JSON.stringify([...next].map(([k, v]) => [k, v.kind, v.others, v.files]));
       if (sig !== this.clashSig) { this.clashSig = sig; this.clash = next; cx.notify(); }
+      const nameOf = (addr) => { const a = ags.find((x) => x.address === addr); return (shared("pixel-hq.names") ?? {})[a?.pane]?.name ?? a?.space_name ?? addr; };
+      const few = (l, n, word) => (l.length > n ? `${l.slice(0, n).join(", ")}, dan ${l.length - n} ${word} lain` : l.join(", "));
+      for (const c of newClashes(next, this.clashTold)) {
+        notify({ title: c.kind === "file" ? "Beberapa staf mengubah file yang sama" : "Beberapa staf kerja di folder yang sama", level: "warning", timeout: 15000,
+          body: `${few(c.who.map(nameOf), 4, "staf")}${c.files.length ? `: ${few(c.files, 3, "file")}` : ""}` });
+      }
     } catch { /* git missing or a folder vanished: keep the last answer */ }
     this.scanning = false;
   }
@@ -1213,6 +1226,8 @@ export default class Agents extends View {
     if (!Lo.sign && o.needYou > 0) out.push(spot("wall-badge", Lo.cx + Lo.rr - 6, Lo.cy + Lo.rr - 8, 12, 10,
       `${o.needYou} ${o.needYou > 1 ? "agents need" : "agent needs"} you · click to see who`, () => this.openNeedsYou()));
     if (Lo.board) out.push(this.wallBoard(Lo.board, o, spot));
+    const won = o.trophies ?? [];
+    if (won.length) out.push(spot("wall-trophies", Lo.shelf.x, Lo.shelf.y - 12, won.length * 12, 14, `Piala: ${won.map((x) => x.name).join(" · ")}`, () => { setShared("pixel-hq.usage-tab", "rekap"); run("mod.open", { name: "company-usage" }); }));
     if (Lo.sign && o.needYou) out.push(spot("wall-sign", Lo.sign.x, Lo.sign.y, Lo.sign.w, Lo.sign.h,
       o.needYou ? `${o.needYou} ${o.needYou > 1 ? "agents need" : "agent needs"} you · click to see who` : "Gak ada yang nunggu kamu sekarang", () => this.openNeedsYou()));
     out.push(spot("wall-rack", Lo.rackX, Lo.rackTop, Lo.rackCab, Lo.base - Lo.rackTop,
@@ -2128,6 +2143,7 @@ export default class Agents extends View {
       const text = (shared("pixel-hq.names") ?? {})[a.pane]?.name ?? more ?? a.space_name ?? label(a);
       // The desk's branch (its own worktree, ideally) and whether another desk is about to step on it.
       const branch = paneBy.get(a.pane)?.branch ?? null;
+      const lv = shared("pixel-hq.levels")?.staff?.[text];
       const job = jobOf.get(a.address);
       const topic = topicOf.get(a.address);
       const infoW = desks.labelW;
@@ -2278,7 +2294,7 @@ export default class Agents extends View {
           if (on) this.peekAt(a, cx);
           else if (this.peek?.addr === a.address) { this.peek = null; cx.notify(); }
         })
-        .tooltip(`${a.program?.name ?? ""} · ${isUrge ? `idle for ${duration(waited)} · click to focus` : isSnooze ? `snoozing (${duration(waited)}) · click to focus` : a.status} · ${text}${job ? ` · ${job}` : ""}${topic ? ` · ${topic}` : ""}${branch ? ` · ${branch}` : ""}${clTip ? ` · ${clTip}` : ""}${ctx ? ` · ${vitalsTip(ctx)}` : ""}${act.interns.length ? ` · ${act.interns.length} sub-agent${act.interns.length > 1 ? "s" : ""}` : ""}${act.jobs ? ` · ${act.jobs} shell job${act.jobs > 1 ? "s" : ""}${act.long ? ` (${act.long} over a minute)` : ""}` : ""} · drag to move`)
+        .tooltip(`${a.program?.name ?? ""} · ${isUrge ? `idle for ${duration(waited)} · click to focus` : isSnooze ? `snoozing (${duration(waited)}) · click to focus` : a.status} · ${text}${lv ? ` · level ${lv.lv} (${lv.xp}/${lv.next} XP)` : ""}${job ? ` · ${job}` : ""}${topic ? ` · ${topic}` : ""}${branch ? ` · ${branch}` : ""}${clTip ? ` · ${clTip}` : ""}${ctx ? ` · ${vitalsTip(ctx)}` : ""}${act.interns.length ? ` · ${act.interns.length} sub-agent${act.interns.length > 1 ? "s" : ""}` : ""}${act.jobs ? ` · ${act.jobs} shell job${act.jobs > 1 ? "s" : ""}${act.long ? ` (${act.long} over a minute)` : ""}` : ""} · drag to move`)
         .child(seat)
         .child(div().mt(6).max_w(cellW - 4).px(5).h(15).flex().items_center()
           .bg(this.hint?.addr === a.address ? "#cba6f7" : cl ? (cl.kind === "file" ? "#ff5370" : "#f9b84a") : a.focused || (q && hitOf(a)) ? "#f9e2af" : hot ? "#f38ba8" : isUrge ? "#fab387" : isSnooze ? "#45475a" : "#0f111acc")
@@ -2326,6 +2342,7 @@ export default class Agents extends View {
       needYou: blockedAll.length,
       load: officeLoad,
       shipped: todayNow.shipped,
+      trophies: shared("pixel-hq.levels")?.trophies ?? [],
       droop: blockedAll.some((a) => this.waitOf(a.address, a.status, now) >= 300000),
       board: {
         events: this.events ?? [],
