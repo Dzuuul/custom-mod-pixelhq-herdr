@@ -342,6 +342,8 @@ Sejak 3.3 (komputer dan aplikasinya sama-sama 3.3):
   bisa dimatikan sendiri di pengaturan notifikasi Android (**Agent selesai**).
 - **Strip staf langsung**: selama aplikasinya kebuka, perubahan staf dan kartu sampai dalam beberapa detik. Setelah 150 pesan sehari jadi
   tiap 30 detik, dan 50 pesan terakhir disimpan buat pertanyaan, kabar, dan jawaban perintah.
+- **Folder kerja** (3.3.1) tiap agent tampil di strip staf, kartu yang lagi dikerjakan, tombol "nunggu kamu", widget, notifikasi, dan pilihan
+  agent. Halaman stafnya menampilkan path lengkap. Agent pindah folder = sampai di HP paling lambat sekitar 30 detik.
 - **+ TASK BARU** bisa memilih **agent** (otomatis, staf tertentu di space itu, atau agent lain yang terpasang seperti Codex), memakai
   **template** kanban (cek, prioritas, batas, dan jadwalnya ikut), dan melampirkan sampai 3 **foto** (juga lewat Bagikan dari galeri).
 - **Kuota Claude**: dikabari waktu lewat ambang **PERINGATAN** di dialog Usage, dan waktu kuota yang hampir habis itu reset.

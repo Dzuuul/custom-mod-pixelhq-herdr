@@ -2,7 +2,7 @@
 import GLib from "gi://GLib";
 import { M, reset, ntfyPost, fsMock } from "./mock.js";
 import { KanbanEngine } from "./kanban.js";
-import { newCode, parseCode, channel, seal, open, parseCommand, templateOf, digest, sizeOf, MAX_PLAIN } from "./hp.js";
+import { newCode, parseCode, channel, seal, open, parseCommand, templateOf, leafOf, snapshot, digest, sizeOf, MAX_PLAIN } from "./hp.js";
 import { dialogOf, picked, staffView, askText, quotaNews, recapOf, dayOf, usageThresholds } from "./hp-staf.js";
 import { PANJANG, RENCANA, DUA_SOAL, PALSU, KIRIM } from "./layar.js";
 
@@ -102,6 +102,21 @@ const labels = (d) => d.options.map((o) => o.label).join("|");
   ok(first.x === 33 && json(first.y) === '["Rapikan"]' && first.f[0][4] === "t1", `papan: ${json([first.x, first.y, first.f])}`);
 
   let v = cmd({ c: "staf", i: "t1" }); await tick(); let d = reply(v);
+  // folder kerja: label statusline duluan, lalu panel; pindah folder gak langsung menghabiskan jatah pesan
+  {
+    ok(first.f[0].length === 6 && !("p" in d), "folder gak ketahuan: gak dikirim");
+    M.labels.t1 = { "agent.cwd": "/home/budi/Projects/toko-web/" }; M.panes = [{ pane: "p2", cwd: "C:\\Kerja\\api" }];
+    const sent = phone().length; await tick(); ok(phone().length === sent, "pindah folder: ditunggu 30 detik dulu");
+    e.hpAt -= 31000; await tick(); const f = phone().at(-1).f;
+    ok(f.find((x) => x[4] === "t1")[6] === "toko-web" && f.find((x) => x[4] === "t2")[6] === "api", `folder di papan: ${json(f)}`);
+    const k = d.k; v = cmd({ c: "staf", i: "t1" }); await tick(); d = reply(v); ok(d.p === "/home/budi/Projects/toko-web/" && d.k === k, "path lengkap di halaman staf, sidik dialognya tetap");
+    ok(leafOf("/home/budi") === "~" && leafOf("C:\\Users\\budi\\") === "~" && leafOf("/srv/a b") === "a b" && leafOf(null) === "" && leafOf("/") === "", "nama folder");
+    const t = { id: "x", title: "T", column: "doing", sentAt: now, agent: "t1" }, c = (o) => snapshot([{ ...t, ...o }], { now, folderOf: (x) => (x === "t1" ? "/a/toko" : null) }).b[0].d;
+    ok(c({}) === "toko" && c({ column: "todo" }) === undefined && c({ agent: "t2" }) === undefined, "folder di kartu yang jalan saja");
+    M.agents[1].foreground = { argv: ["C:\\Windows\\System32\\wsl.exe", "-d", "Ubuntu"] }; e.hpAt -= 31000; await tick();
+    ok(phone().at(-1).f.find((x) => x[4] === "t2").length === 6, "agent WSL yang belum melapor: folder Windows-nya gak dipakai"); delete M.agents[1].foreground;
+    M.labels = {}; M.panes = []; e.hpAt -= 31000; await tick();
+  }
   ok(d?.h === "izin" && d.o.length === 4 && d.b.includes("baris satu"), "dialognya sampai di HP");
   let m = cmd({ c: "pilih", i: "t1", k: "0".repeat(16), n: 1 }); await tick(); ok(ack(m)?.ok === false && !typed().length, "dialog yang udah berubah: gak ada tombol yang ditekan");
   m = cmd({ c: "pilih", i: "t1", k: d.k, n: 1, a: Date.now() - 700000 }); await tick(); ok(ack(m)?.ok === false && !typed().length, "izin yang telat ditolak");

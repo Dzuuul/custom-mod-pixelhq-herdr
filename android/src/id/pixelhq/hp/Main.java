@@ -440,7 +440,7 @@ public final class Main extends Ui {
                     return true;
                 }
             });
-            strip.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(94)));
+            strip.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(108)));
             web.loadUrl("file:///android_asset/staf.html");
         }
         if (webReady) web.evaluateJavascript("show(" + crew + ")", null);
@@ -454,6 +454,7 @@ public final class Main extends Ui {
         TextView h = text(l.label + "  " + who + more, 12, l.color);
         h.setTypeface(Typeface.MONOSPACE);
         v.addView(h);
+        if (!c.optString("d").isEmpty()) v.addView(gap(text("Folder: " + c.optString("d"), 12, DIM), 2));
         TextView t = text(c.optString("t"), size, TEXT);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         v.addView(gap(t, 4));
@@ -613,7 +614,7 @@ public final class Main extends Ui {
             JSONArray a = crew.optJSONArray(i);
             if (!"blocked".equals(a.optString(2))) continue;
             String at = a.optString(4);
-            asks.addView(gap(button(a.optString(0) + " nunggu kamu ›", PINK, x -> { showStaff(at); route(); }), 10));
+            asks.addView(gap(button(a.optString(0) + " nunggu kamu" + Store.folder(a.optString(6)) + " ›", PINK, x -> { showStaff(at); route(); }), 10));
         }
     }
     private String crewState(String addr) {
@@ -652,6 +653,7 @@ public final class Main extends Ui {
         state.setTypeface(Typeface.MONOSPACE);
         v.addView(gap(state, 12));
         v.addView(gap(heading(d.optString("n"), 18, TEXT), 2));
+        if (!d.optString("p").isEmpty()) { TextView dir = text("Folder: " + d.optString("p"), 13, DIM); dir.setTextIsSelectable(true); v.addView(gap(dir, 2)); }
         String body = d.optString(kind.isEmpty() ? "r" : "b");
         TextView t = text(body.isEmpty() ? "Belum ada isinya." : body, permit ? 13 : 15, TEXT);
         if (!kind.isEmpty() || asks || "working".equals(s)) t.setTypeface(Typeface.MONOSPACE);
@@ -747,7 +749,7 @@ public final class Main extends Ui {
             JSONArray a = crew.optJSONArray(i);
             if (!a.optString(5).equals(space)) continue;
             keys.add("t:" + a.optString(4));
-            names.add(a.optString(0) + ("working".equals(a.optString(2)) ? " (kerja)" : ""));
+            names.add(a.optString(0) + Store.folder(a.optString(6)) + ("working".equals(a.optString(2)) ? " (kerja)" : ""));
         }
         for (int i = 0; other != null && i < other.length(); i++) { keys.add("e:" + other.optJSONArray(i).optString(0)); names.add(other.optJSONArray(i).optString(1)); }
         if (!keys.contains(draftAgent)) {

@@ -287,7 +287,7 @@ public final class Sync extends Service {
         if (Build.VERSION.SDK_INT >= 31) act.setAuthenticationRequired(true); // HP terkunci: buka kunci dulu
         String body = problem == null ? question : problem + "\n\n" + question;
         c.getSystemService(NotificationManager.class).notify("nanya", key.hashCode(), new Notification.Builder(c, ASK).setSmallIcon(R.drawable.kecil)
-            .setContentTitle(card.optString("a", "Staf") + " nanya: " + card.optString("t")).setContentText(body)
+            .setSubText(card.optString("d").isEmpty() ? null : card.optString("d")).setContentTitle(card.optString("a", "Staf") + " nanya: " + card.optString("t")).setContentText(body)
             .setStyle(new Notification.BigTextStyle().bigText(body)).setCategory(Notification.CATEGORY_MESSAGE).setContentIntent(openApp(c)).setAutoCancel(true)
             .addAction(act.build()).build());
     }
