@@ -24,6 +24,7 @@ antarmuka berbahasa Indonesia santai, papan kanban yang bisa menyuruh agent kerj
 | **[Aplikasi HP Android](#aplikasi-hp-android)** (3.0): lihat papan, jawab pertanyaan agent, STOP, dan KELAR dari HP, terenkripsi dari ujung ke ujung | `android/`, `company-status/hp.js` |
 | Kanban yang **bantu merencanakan** (3.0): [**PECAH**](#pecah-jadi-beberapa-task) satu tujuan jadi beberapa task, **SISA KUOTA**, [**ADU**](#adu-dua-agent) dua agent, [**BUAT PR**](#buat-pr) dengan status CI, dan **BUANG** worktree | `company-status/kanban-plan.js`, `company-status/kanban-git.js`, `company-kanban` |
 | **Notifikasi tabrakan** (3.0): beberapa staf mengubah file yang sama di worktree berbeda, atau kerja di folder yang sama; repo di WSL juga ikut dicek | `company-agents/crew.js` |
+| **[Peta kode](#peta-kode)** (3.1) dengan graphify: kartu yang kelar menunjukkan **DAMPAK** (siapa lagi yang memakai fungsi yang diubah), dan REVIEW ikut memeriksanya | `company-status/kanban-map.js` |
 | **[Level staf dan piala](#level-staf-dan-piala)** (3.0) dari task yang kelar | `company-status/level.js`, `company-usage`, `company-agents` |
 | **Lanjutkan sesi** Claude Code lama dengan satu klik, dan cari prompt lama | `company-usage` |
 | **Menu nama folder** di header panel: salin jalur, terminal baru, buka di VS Code atau pengelola file | `company-pane/folder.js` |
@@ -247,6 +248,21 @@ berhenti dan CEK-nya lolos, Claude kedua membaca diff task itu dan mencari bug. 
 - Reviewer-nya `claude -p` di folder task, cuma dikasih alat baca (Read, Grep, Glob): gak bisa mengubah file atau
   menjalankan perintah. Modelnya sama dengan MODEL task, atau bawaan Claude Code. Butuh Claude Code yang punya `--safe-mode`.
 - Pemakaian Claude bertambah. Biayanya tampil di kartu dan ikut di rekap, tapi gak dihitung ke BIAYA MAKS.
+
+### Peta kode
+
+Kalau [graphify](https://github.com/Graphify-Labs/graphify) terpasang di mesin tempat repo-nya (di WSL kalau repo-nya di WSL), kanban
+memetakan siapa memanggil siapa di repo tiap space. Cuma kode, dibaca lokal, **tanpa LLM dan tanpa token**. Pertama kali makan
+waktu setengah menitan di belakang, sesudah itu diperbarui dalam hitungan detik tiap ada task yang dikirim. Task gak pernah nunggu peta.
+
+- **DAMPAK** di kartu yang kelar: fungsi yang diubah task itu, dan tempat lain (`file:baris`) yang memakainya tapi **gak ikut diubah**.
+  Berguna sebelum GABUNG atau BUAT PR. Gak muncul = gak ada pemakai lain, atau petanya belum ada.
+- **REVIEW** dikasih daftar yang sama, jadi pemanggil yang lupa disesuaikan ikut diperiksa.
+- **+AGENT**: prompt task ditempeli cara memakai petanya (`graphify callers`, `affected`, `importers`). Bawaannya mati, karena Claude
+  bisa berhenti minta izin menjalankan graphify; izinkan sekali dengan "jangan tanya lagi".
+
+Tombol **PETA** di atas papan: nyala → +AGENT → mati. Petanya di `~/.cache/pixel-hq/peta`, di luar repo; `CLAUDE.md` dan git hook
+kamu gak disentuh, dan foldernya boleh dihapus kapan aja. Repo di folder Windows (bukan WSL) dilewati. DAMPAK butuh `python3`.
 
 ### Gabung hasil worktree
 
@@ -662,7 +678,7 @@ Tiap push dan pull request menjalankan [GitHub Actions](.github/workflows/tes.ym
     JSON valid, file yang dipakai beberapa mod (`state.js`, `budget.js`, `clipimg.js`) sama,
   - tes JavaScript mod di gjs (`tests/run-js.sh`): mesin kanban (termasuk gambar lampiran, CEK, REVIEW, jadwal, worktree, GABUNG dengan git sungguhan, diff,
     notifikasi HP, rekap, mesin lain), baca state dari WSL, jatah harian, dialog kanban, updater,
-    pratinjau tempelan (termasuk perkiraan token dari contoh dokumentasi API), dan fitur 3.0 (`v30.test.js`),
+    pratinjau tempelan (termasuk perkiraan token dari contoh dokumentasi API), fitur 3.0 (`v30.test.js`), dan peta kode (`v31.test.js`, graphify-nya tiruan),
   - pasang dan copot di home tiruan (`tests/linux-install.sh`): install, statusLine, hook Stop, `pixel-hq-task`,
     doctor, `--restore`, `--purge`.
 - **Windows** (Windows PowerShell 5.1 di runner Windows GitHub, `tests/windows.ps1`):

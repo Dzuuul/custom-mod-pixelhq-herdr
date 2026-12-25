@@ -19,6 +19,7 @@ import { readState } from "./state.js";
 import { opts, makeWorktree, gitStart, gitDiff, mergeWorktree, dropWorktree, discardWorktree, firstRepo, openPr, prState } from "./kanban-git.js";
 import { reviewCommand, parseReview, reviewFixPrompt, REVIEW_FIXES } from "./kanban-review.js";
 import { planCommand, parsePlan } from "./kanban-plan.js";
+import { mapCommand, parseMap, impactCommand, parseImpact, mapHint } from "./kanban-map.js";
 import { HpLink, newCode, parseCode, snapshot } from "./hp.js";
 import { addScore, levelsOf } from "./level.js";
 
@@ -387,6 +388,8 @@ export class KanbanEngine {
     this.testedPush = 0;
     this.merge = null; // GABUNG yang lagi jalan (satu-satu): { id, done, result }
     this.pr = null;    // BUAT PR, sama
+    this.maps = new Map(); // PETA KODE: "mesin|folder" -> { at, graph, why }, dibangun satu-satu di belakang
+    this.mapBusy = false; this.mapSeen = new Set();
     this.prAt = new Map(); // id task -> kapan keadaan PR-nya terakhir dicek
     this.hp = new HpLink({
       get: (topic) => { const x = shared("pixel-hq.hp-last"); return x?.topic === topic ? x.id : null; },
@@ -469,6 +472,24 @@ export class KanbanEngine {
 
   startCheck(key, t, cwd, machine) { return this.startJob(key, checkCommand(t.check, cwd, window()?.platform, machine), machine); }
 
+  // Peta kode repo di folder `dir` (jalur graph.json), atau null kalau belum siap. Yang belum ada dibangun, yang udah lewat
+  // semenit diperbarui, di belakang: task gak pernah nunggu ini.
+  mapOf(dir, machine, now) {
+    const c = mapCommand(dir, window()?.platform, machine);
+    if (!c) return null;
+    const key = `${machine ?? ""}|${dir}`, e = this.maps.get(key) ?? { at: 0, graph: null };
+    this.maps.set(key, e);
+    if (!this.mapBusy && now - e.at > (e.graph ? 60000 : 600000)) {
+      e.at = now; this.mapBusy = true;
+      exec(c.cmd, c.args, opts({ cwd: c.cwd, on: machine, timeout: CHECK_TIMEOUT })).then((r) => r, (x) => ({ code: null, stderr: String(x?.message ?? x) })).then((r) => {
+        const m = parseMap(r);
+        this.mapBusy = false; e.why = m.why;
+        if (m.graph) { e.graph = m.graph; this.maps.set(`${machine ?? ""}|${m.main}`, e); }
+        try { if (r.code !== 4 && shared("pixel-hq.map-status") !== m.why) setShared("pixel-hq.map-status", m.why); } catch {}
+      });
+    }
+    return e.graph;
+  }
   startJob(key, c, machine) {
     const job = { at: Date.now(), done: false, result: null };
     this.checks.set(key, job);
@@ -569,6 +590,24 @@ export class KanbanEngine {
       };
       // folder repo buat space itu. Folder kerja agent-nya ikut dicoba: di Windows, repo di WSL cuma ketahuan dari situ.
       const repoDir = (t) => firstRepo([spaceCwd(t), ...ag.filter((a) => a.space === t.space && !inWorktree(a)).map((a) => cwdOf(a.address))], machineOf(t));
+      // PETA KODE (graphify): "mati", "agent" (petunjuknya juga ditempel di prompt), atau kosong = nyala
+      let mapMode = null;
+      try { mapMode = shared("pixel-hq.map"); } catch {}
+      const mapOn = mapMode !== "mati";
+      const hintFor = (dir, m) => { const g = mapOn && dir ? this.mapOf(dir, m, now) : null; return g && mapMode === "agent" ? mapHint(g) : ""; };
+      // DAMPAK: siapa yang memakai fungsi yang diubah task ini. true = udah dihitung (kosong = gak ada, atau petanya belum ada)
+      const impacted = (t) => {
+        if (!t.impactWanted) return true;
+        const key = `${t.id}:${t.sentAt}:dampak`, m = machineOf(t);
+        let job = this.checks.get(key);
+        if (!job) {
+          const c = mapOn ? impactCommand(t.git, window()?.platform, m) : null;
+          if (c) job = this.startJob(key, c, m);
+        }
+        if (job && !job.done) return false;
+        this.checks.delete(key); delete t.impactWanted; t.impact = parseImpact(job?.result); changed = true;
+        return true;
+      };
       // biaya/token task = angka sesi staf sekarang dikurangi angka waktu task dikirim (sesi baru = mulai dari 0)
       const trackMeter = (t) => {
         if (!t.agent || t.costStart == null) return;
@@ -601,6 +640,7 @@ export class KanbanEngine {
       const done = (t, a, why) => {
         if (t.mergeNext) { delete t.mergeNext; t.mergeWanted = true; } // bentroknya udah diberesin: gabung lagi
         t.column = "done"; t.finishedAt = now; t.notifyDone = true; note(t, why); changed = true; giveBack(t);
+        if (t.git && !t.impact) { t.impactWanted = true; impacted(t); }
       };
       // agent berhenti dan semua pemeriksaan beres
       const passed = (t, a) => done(t, a, [`Kelar oleh ${name(a)}`, t.checkOk && "cek lolos", t.reviewOk && "review lolos", t.reviewErr && `review gak jalan (${t.reviewErr})`].filter(Boolean).join(", "));
@@ -619,7 +659,7 @@ export class KanbanEngine {
         else if (!df) t.reviewErr = "git diff gagal";
         else if (!df.files && !df.fresh) t.reviewErr = "gak ada file yang berubah";
         else if (hold) t.reviewErr = `usage ${hold.label} ${hold.used}%`;
-        if (t.reviewErr) passed(t, a); else { t.reviewing = true; note(t, "Direview Claude kedua…"); }
+        if (t.reviewErr) passed(t, a); else { t.reviewing = true; t.impactWanted = true; impacted(t); note(t, "Direview Claude kedua…"); }
       };
       // folder worktree task: staf yang kerja di situ gak dikasih task biasa (hasilnya bakal masuk branch task lain)
       const slash = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
@@ -690,6 +730,10 @@ export class KanbanEngine {
           note(t, "Pakai sisa kuota minggu ini, nunggu dikirim…");
         }
       }
+
+      // peta repo tiap space yang punya task disiapkan dari awal, satu per putaran
+      const fresh = mapOn && !this.mapBusy && d.tasks.find((t) => t.column !== "done" && !t.failed && !this.mapSeen.has(t.space));
+      if (fresh) { this.mapSeen.add(fresh.space); const dir = await repoDir(fresh); if (dir) this.mapOf(dir, machineOf(fresh), now); }
 
       // PECAH: Claude memecah satu task Antrean jadi rencana (t.plan). Kamu yang memutuskan jadi masuk atau gak, di dialog.
       for (const t of d.tasks) {
@@ -779,7 +823,7 @@ export class KanbanEngine {
             else missed(t, "Gagal atur model/effort");
           } else if (free) {
             const m = meterOf(free.address);
-            const r = await hc(["send", free.address, await promptFor(t, free.address, byId)]).catch(() => null);
+            const r = await hc(["send", free.address, await promptFor(t, free.address, byId) + hintFor(cwdOf(free.address), machineOf(t, free.address))]).catch(() => null);
             if (r && r.code === 0) {
               t.agent = free.address; t.sentAt = now; t.seen = false; t.tries = 0; t.costStart = m.cost ?? 0; t.tokStart = m.tok ?? 0;
               claimed.add(free.address); note(t, `Dikirim ke ${name(free)}`); changed = true;
@@ -800,7 +844,7 @@ export class KanbanEngine {
             }
             // space di mesin lain: agent barunya gak bisa membuka gambar di komputer ini, jadi jalurnya gak ditulis
             const paths = machineOf(t) ? [] : undefined;
-            openAgent(t, argv, promptOf(t, byId, paths), folder);
+            openAgent(t, argv, promptOf(t, byId, paths) + hintFor(wt ? t.wtRepo ?? folder : spaceCwd(t), machineOf(t)), folder);
             const who = wantsClaude(t) ? "Claude" : t.appName ?? t.app;
             note(t, wt ? `Buka agent ${who} baru di worktree ${t.wtBranch}` : `Buka agent ${who} baru`);
             const g = await gitStart(folder ?? spaceCwd(t), machineOf(t));
@@ -844,6 +888,7 @@ export class KanbanEngine {
           }
           if (t.reviewing) {
             if (t.reviewSkip) { delete t.reviewSkip; delete t.reviewing; t.reviewErr = "kamu lewati"; changed = true; passed(t, a); continue; }
+            if (!impacted(t)) continue; // reviewer dikasih tahu siapa saja yang memakai kode yang diubah
             const m = machineOf(t, a.address), key = `${t.id}:${t.sentAt}:r${t.reviewRounds ?? 0}`;
             let job = this.checks.get(key);
             try { job ??= this.startJob(key, reviewCommand(t, window()?.platform, m), m); }
@@ -942,6 +987,7 @@ export class KanbanEngine {
             else if (now - since > 60000) { delete t.resultWanted; changed = true; }
           } else if (now - since > 60000) { delete t.resultWanted; changed = true; }
         }
+        if (t.column === "done") impacted(t);
         if (t.notifyDone && !t.resultWanted) {
           delete t.notifyDone; changed = true;
           if (t.column === "done") {
@@ -1080,7 +1126,7 @@ export class KanbanEngine {
       }
 
       // cek yang task-nya udah gak ngecek (dihentikan, dihapus, dipindah): lupakan hasilnya
-      for (const k of [...this.checks.keys()]) if (!d.tasks.some((t) => ((t.checking || t.reviewing) && k.startsWith(`${t.id}:${t.sentAt}:`)) || (t.splitWanted && k === `${t.id}:pecah`))) this.checks.delete(k);
+      for (const k of [...this.checks.keys()]) if (!d.tasks.some((t) => ((t.checking || t.reviewing || t.impactWanted) && k.startsWith(`${t.id}:${t.sentAt}:`)) || (t.splitWanted && k === `${t.id}:pecah`))) this.checks.delete(k);
       const live = (x) => x.column === "doing" && !x.failed;
       this.counts = {
         todo: d.tasks.filter((x) => x.column === "todo").length,

@@ -90,7 +90,7 @@ const PIXEL_HQ_FILES = [
   "mods/company-status/branch.svg",
   "mods/company-status/budget.js",
   "mods/company-status/hp.js",
-  "mods/company-status/kanban-git.js", "mods/company-status/kanban-plan.js", "mods/company-status/kanban-review.js", "mods/company-status/kanban.js",
+  "mods/company-status/kanban-git.js", "mods/company-status/kanban-map.js", "mods/company-status/kanban-plan.js", "mods/company-status/kanban-review.js", "mods/company-status/kanban.js",
   "mods/company-status/level.js",
   "mods/company-status/main.js",
   "mods/company-status/state.js",

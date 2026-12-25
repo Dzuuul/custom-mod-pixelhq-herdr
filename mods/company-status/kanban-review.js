@@ -16,6 +16,8 @@ export function reviewPrompt(t) {
     + "file:baris, apa yang salah, dan kapan kejadiannya.",
     `TASK:\n${String(t.title).slice(0, 2000)}${t.detail ? `\n\n${String(t.detail).slice(0, 4000)}` : ""}`,
   ];
+  if (t.impact?.n) parts.push("YANG MEMAKAI KODE YANG DIUBAH, di luar file di diff (dari peta kode, barisnya bisa geser sedikit). Kalau perubahannya "
+    + `mengubah perilaku, parameter, atau nilai baliknya, buka tempat-tempat ini dan cek apakah masih cocok:\n${t.impact.text}`);
   if (t.reviewRounds && t.reviewLog) {
     parts.push(`TEMUAN REVIEW SEBELUMNYA (cek apakah udah beres):\n${t.reviewLog.slice(0, 2000)}`);
     if (t.result) parts.push(`JAWABAN AGENT-NYA:\n${String(t.result).slice(0, 1500)}`);

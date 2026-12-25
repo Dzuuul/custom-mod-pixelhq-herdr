@@ -167,7 +167,9 @@ try {
   ok(l.err === "gak nyambung" && l.retryAt >= t0 + 5000 && !l.online, "gagal nyambung dicatat");
   M.wsFail = false; l.sync(code, t0 + 1000); await flush(); ok(!l.sock, "belum waktunya: belum dicoba lagi");
   l.sync(code, Date.now() + 6000); await flush(); ok(l.sock && l.online && l.err === "", "nyambung lagi");
-  l.sync(code, l.lastAt + 200000); ok(!l.sock && l.err === "sambungan diam", "sambungan diam diputus");
+  const s0 = l.sock; l.sync(code, l.lastAt + 200000); ok(l.online && l.err === "" && s0.closed, "diam lama (ntfy.sh cuma kirim ping): disambung ulang tanpa kelihatan putus");
+  await flush(); ok(l.sock && l.sock !== s0 && l.online && l.err === "", "sambungan barunya jalan");
+  l.sock = null; l.opening = true; l.sync(code, l.lastAt + 40000); ok(!l.opening && !l.online && l.err === "server gak menjawab", "server yang gak menjawab gak ditunggu selamanya");
   l.sync("ngawur", Date.now()); ok(!l.cfg && l.err.includes("gak valid"), "kode rusak di pengaturan gak bikin error");
 }
 

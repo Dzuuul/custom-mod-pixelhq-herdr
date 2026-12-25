@@ -197,7 +197,7 @@ const turns = async (e, n) => { for (let i = 0; i < n; i++) { await e.tick(); aw
   const answers = ["MASALAH\n1. a.js:3 lupa kasus kosong", "LOLOS"], prompts = [];
   stopped({ check: "npm test" });
   const order = [];
-  M.onExec = (cmd, args) => { if (isReview(cmd, args)) { order.push("review"); prompts.push(args[3]); return answer(answers.shift()); } if (cmd === "sh") { order.push("cek"); return { code: 0, stdout: "ok", stderr: "" }; } return fakeGit()(cmd, args); };
+  M.onExec = (cmd, args) => { if (isReview(cmd, args)) { order.push("review"); prompts.push(args[3]); return answer(answers.shift()); } if (args[1] === "npm test") { order.push("cek"); return { code: 0, stdout: "ok", stderr: "" }; } return fakeGit()(cmd, args); };
   const e = new KanbanEngine();
   await turns(e, 5);
   let t = board()[0];

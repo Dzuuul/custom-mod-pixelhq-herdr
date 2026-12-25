@@ -18,7 +18,8 @@ import { WebSocket } from "websocket";
 export const HP_SERVER = "https://ntfy.sh";
 const MAX_BODY = 4096;                 // batas satu pesan ntfy
 const MAX_PLAIN = Math.floor(MAX_BODY / 4) * 3 - 32; // setelah base64, nonce, dan tanda
-const SILENT_MS = 150000;              // ntfy kirim keepalive tiap 45 detik; diam selama ini = sambungannya putus
+const SILENT_MS = 150000;              // ntfy.sh cuma kirim ping (gak kelihatan dari sini), jadi yang diam selama ini disambung ulang
+const OPEN_MS = 30000;                 // nyambung lebih lama dari ini = gagal
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // base32 Crockford: tanpa I, L, O, U
 
 const utf8 = (s) => Buffer.from(String(s), "utf8");
@@ -203,7 +204,8 @@ export class HpLink {
       if (code && !p) this.err = "kodenya gak valid";
     }
     if (!this.cfg) return false;
-    if (this.sock && now - this.lastAt > SILENT_MS) this.lost("sambungan diam", now);
+    if (this.opening && now - this.lastAt > OPEN_MS) this.lost("server gak menjawab", now);
+    else if (this.sock && now - this.lastAt > SILENT_MS) { const s = this.sock; this.sock = null; s.close?.().catch?.(() => {}); this.listen(now); }
     if (!this.sock && !this.opening && now >= this.retryAt) this.listen(now);
     return true;
   }
