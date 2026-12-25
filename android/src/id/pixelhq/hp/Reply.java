@@ -19,7 +19,7 @@ public final class Reply extends BroadcastReceiver {
             if (text == null || text.toString().trim().isEmpty()) { Sync.ask(c, card, null); return; }
             Context app = c.getApplicationContext();
             Sync.start(app);
-            Sync.send(app, "jawab", card.optString("i"), card.optLong("k"), text.toString().trim(), (ok, m) -> {
+            Sync.send(app, Sync.command("jawab", "i", card.optString("i"), "k", card.optLong("k"), "x", text.toString().trim()), (ok, m) -> {
                 if (ok) app.getSystemService(NotificationManager.class).cancel("nanya", Store.key(card).hashCode());
                 else Sync.ask(app, card, m);
             });

@@ -21,7 +21,7 @@ antarmuka berbahasa Indonesia santai, papan kanban yang bisa menyuruh agent kerj
 | Kanban yang **tahu kapan berhenti**: task ditahan kalau usage Claude hampir habis, kartu **PERLU JAWABAN** kalau staf nanya balik, batas waktu yang bisa menghentikan agent, dan biaya/token per task | `company-status/kanban.js`, `company-kanban` |
 | Kanban yang **bisa ditinggal** (2.8): **CEK** otomatis setelah agent berhenti (gagal = agent disuruh benerin), **jawab dari kartu**, **worktree** per task dan ringkasan **diff**, **bawa hasil** task sebelumnya, **batas biaya**, **jadwal** (jam mulai, tiap hari, hari kerja) dan **template** | `company-status/kanban.js`, `company-kanban` |
 | Kanban yang **membereskan sendiri** (2.9): [**REVIEW**](#review-otomatis) oleh Claude kedua (bisa dinyalakan/dimatikan), [**GABUNG**](#gabung-hasil-worktree) hasil worktree ke branch asalnya, dan pilihan **AGENT** per task (Codex, OpenCode, dll.) | `company-status/kanban-review.js`, `company-status/kanban-git.js`, `company-kanban` |
-| **[Aplikasi HP Android](#aplikasi-hp-android)** (3.0): lihat papan, jawab pertanyaan agent, STOP, dan KELAR dari HP, terenkripsi dari ujung ke ujung | `android/`, `company-status/hp.js` |
+| **[Aplikasi HP Android](#aplikasi-hp-android)** (3.0, kanban penuh dan widget di 3.2): tambah task, KERJAKAN, jawab agent, STOP, GABUNG, dan BUAT PR dari HP, terenkripsi dari ujung ke ujung | `android/`, `company-status/hp.js` |
 | Kanban yang **bantu merencanakan** (3.0): [**PECAH**](#pecah-jadi-beberapa-task) satu tujuan jadi beberapa task, **SISA KUOTA**, [**ADU**](#adu-dua-agent) dua agent, [**BUAT PR**](#buat-pr) dengan status CI, dan **BUANG** worktree | `company-status/kanban-plan.js`, `company-status/kanban-git.js`, `company-kanban` |
 | **Notifikasi tabrakan** (3.0): beberapa staf mengubah file yang sama di worktree berbeda, atau kerja di folder yang sama; repo di WSL juga ikut dicek | `company-agents/crew.js` |
 | **[Peta kode](#peta-kode)** (3.1) dengan graphify: kartu yang kelar menunjukkan **DAMPAK** (siapa lagi yang memakai fungsi yang diubah), dan REVIEW ikut memeriksanya | `company-status/kanban-map.js` |
@@ -308,7 +308,7 @@ Pemakaiannya dobel.
 
 ### Aplikasi HP (Android)
 
-Lihat papan dan jawab agent dari HP, dari mana aja, tanpa buka port atau satu jaringan Wi-Fi.
+Kanban di HP, dari mana aja, tanpa buka port atau satu jaringan Wi-Fi.
 
 1. Kirim [`android/dist/pixel-hq-hp.apk`](android/dist/pixel-hq-hp.apk) ke HP (Android 8 ke atas) lalu pasang. Android bakal minta
    izin memasang dari sumber itu, soalnya aplikasinya bukan dari Play Store.
@@ -316,7 +316,21 @@ Lihat papan dan jawab agent dari HP, dari mana aja, tanpa buka port atau satu ja
 3. Izinkan notifikasi, dan izinkan tetap tersambung waktu HP tidur (ada tombolnya di aplikasi).
 
 Staf nanya balik = HP bunyi, dan bisa dijawab **langsung dari notifikasinya**. Di aplikasinya ada tombol pilihan, kotak jawaban,
-**KELAR**, dan **STOP**. Bawaannya HP cuma bunyi kalau jendela Herdr lagi gak kamu lihat (**KIRIM** di dialog HP); papannya
+**KELAR**, dan **STOP**.
+
+Sejak 3.2 (komputer dan aplikasinya sama-sama 3.2):
+
+- **Tiga tab**: Antrean, Dikerjakan, Selesai. Tombolnya ikut keadaan kartu: **KERJAKAN**, **ULANGI**, **GABUNG**, **BUAT PR**. **HAPUS**
+  ada di detail kartu yang masih di Antrean.
+- **+ TASK BARU**: judul, detail, space, model, REVIEW, dan WORKTREE. Teks dari aplikasi lain juga bisa jadi task: **Bagikan → Task Pixel HQ**.
+- **DETAIL**: hasil, temuan REVIEW, DAMPAK, jumlah baris yang berubah, durasi, dan biaya.
+- **Sisa kuota Claude** dan **strip staf** yang bergerak (gambarnya sama dengan di kantor). Tombol **STAF** menyembunyikannya.
+- **Widget layar utama**: yang nunggu jawabanmu, agent yang lagi kerja dan sudah berapa lama (termasuk yang di luar kanban), dan
+  sisa kuota. Tahan layar utama HP → Widget → Pixel HQ. Staf di luar kanban diperbarui paling sering tiap 10 menit, biar jatah ntfy.sh gak habis.
+- **Kunci**: aplikasinya minta sidik jari atau PIN HP waktu dibuka (lagi, setelah ditinggal 5 menit), juga sebelum KERJAKAN, ULANGI,
+  HAPUS, GABUNG, BUAT PR, dan task baru. Widget tetap menampilkan judul task tanpa kunci: jangan dipasang kalau itu rahasia.
+
+Bawaannya HP cuma bunyi kalau jendela Herdr lagi gak kamu lihat (**KIRIM** di dialog HP); papannya
 selalu diperbarui. Komputernya harus nyala dan Herdr terbuka; jawaban yang dikirim waktu Herdr tutup dikerjakan begitu dibuka lagi
 (sampai 12 jam). Yang bisa dijawab cuma kartu kanban, bukan terminal lain.
 
@@ -324,6 +338,8 @@ selalu diperbarui. Komputernya harus nyala dan Herdr terbuka; jawaban yang dikir
 teks acak. Yang punya kodenya bisa membaca papan dan menyuruh agent: jangan dibagikan. HP hilang = **PUTUSKAN** di dialog HP,
 kodenya langsung gak berlaku. Fitur ini mati sampai kamu klik HUBUNGKAN HP. ntfy.sh membatasi sekitar 250 pesan sehari; kalau kena,
 dialog HP menampilkannya dan papan dikirim lagi nanti.
+
+Perintah yang menjalankan agent atau mengubah repo cuma berlaku sekali, paling lama sehari, dan ditolak kalau kartunya udah berubah.
 
 Bangun sendiri: `android/build.sh` (JDK 17 dan Android SDK, tanpa gradle).
 
@@ -678,7 +694,7 @@ Tiap push dan pull request menjalankan [GitHub Actions](.github/workflows/tes.ym
     JSON valid, file yang dipakai beberapa mod (`state.js`, `budget.js`, `clipimg.js`) sama,
   - tes JavaScript mod di gjs (`tests/run-js.sh`): mesin kanban (termasuk gambar lampiran, CEK, REVIEW, jadwal, worktree, GABUNG dengan git sungguhan, diff,
     notifikasi HP, rekap, mesin lain), baca state dari WSL, jatah harian, dialog kanban, updater,
-    pratinjau tempelan (termasuk perkiraan token dari contoh dokumentasi API), fitur 3.0 (`v30.test.js`), dan peta kode (`v31.test.js`, graphify-nya tiruan),
+    pratinjau tempelan (termasuk perkiraan token dari contoh dokumentasi API), fitur 3.0 (`v30.test.js`), peta kode (`v31.test.js`, graphify-nya tiruan), dan kanban di HP (`v32.test.js`),
   - pasang dan copot di home tiruan (`tests/linux-install.sh`): install, statusLine, hook Stop, `pixel-hq-task`,
     doctor, `--restore`, `--purge`.
 - **Windows** (Windows PowerShell 5.1 di runner Windows GitHub, `tests/windows.ps1`):
@@ -715,9 +731,10 @@ docs/                     gambar README
 - **Herdr di Windows dengan Claude Code di WSL**: git kanban (WORKTREE, DIFF, GABUNG, BUAT PR) dijalankan lewat `wsl.exe`. Bagian git-nya
   dites dari Windows ke repo WSL sungguhan; membuka tab agent-nya di worktree WSL baru dites per bagian. Folder repo-nya diambil dari
   agent yang lagi terbuka di space itu, jadi buka satu Claude di repo-nya dulu.
-- **Aplikasi HP** belum dites di HP atau emulator sungguhan. Yang udah: enkripsi dan sambungannya, bolak-balik dengan Herdr Linux lewat
-  server ntfy tiruan, dan pemeriksaan Android lint. Beberapa merek HP (Xiaomi, Oppo, Vivo, dll.) mematikan aplikasi di latar
-  belakang: kalau notifikasinya telat, izinkan autostart buat Pixel HQ di pengaturan HP.
+- **Aplikasi HP**: menghubungkan, papan, dan menjawab agent udah dipakai di HP sungguhan (3.0). Kanban, kunci, strip staf, dan widget dari
+  3.2 baru dites tanpa HP: layarnya di Robolectric, strip stafnya di Chromium, dan perintahnya ke Herdr Linux lewat server ntfy tiruan.
+  Beberapa merek HP (Xiaomi, Oppo, Vivo, dll.) mematikan aplikasi di latar belakang: kalau notifikasinya telat, izinkan autostart
+  buat Pixel HQ di pengaturan HP.
 - BUAT PR dengan `gh` dites dengan `gh` tiruan, dan push-nya ke repo git lokal; belum ke GitHub sungguhan.
 - Pratinjau gambar tempel dan tampilan gambar di kanban diuji di Herdr Linux (GNOME Wayland, xclip lewat XWayland);
   pembaca kotak input diuji dengan layar Claude Code sungguhan. Pratinjau teks tempel dan hotkey `Ctrl+Shift+I` baru

@@ -919,6 +919,7 @@ export default class Kanban extends View {
         .when(Boolean(task.worktree && !task.merged && !task.trashed), (el) => el.child(this.tag(`⎇ ${task.wtBranch ?? "worktree baru"}`, "#b4befe")))
         .when(Boolean(task.merged), (el) => el.child(this.tag(`⎇ digabung ke ${task.merged} ✓`, "#a6e3a1")))
         .when(Boolean(diff), (el) => el.child(this.tag(diff, "#a6e3a1")))
+        .when(task.source === "hp", (el) => el.child(this.tag("▯ HP", t.dim)))
         .when(task.source === "terminal", (el) => el.child(this.tag("⌨ terminal", t.dim)))
         .when(Boolean(task.overdue && task.column === "doing"), (el) => el.child(this.tag("LEWAT BATAS", "#f9b84a")))
         .when(Boolean(task.overCost && task.column === "doing"), (el) => el.child(this.tag("LEWAT BIAYA", "#f9b84a")))
@@ -997,7 +998,7 @@ export default class Kanban extends View {
         .when(!code, (el) => el.child(this.btn("hp-hubung", "HUBUNGKAN HP", "#a6e3a1", link, "Buat kode hubung buat diketik di aplikasi Pixel HQ di HP Android")))
         .when(Boolean(code), (el) => el.child(this.btn("hp-putus", "PUTUSKAN", "#f38ba8", (cx) => { setShared("pixel-hq.hp", null); setShared("pixel-hq.hp-status", null); this.say("HP diputus. Kode yang lama gak berlaku lagi.", cx); }, "Matikan. Kode yang lama gak berlaku lagi; hubungkan lagi = kode baru")))
         .child(div().text_size(10).text_color(st.err ? "#f38ba8" : t.dim).child(status)))
-      .child(div().text_size(10).text_color(t.dim).child("Lihat papan, jawab pertanyaan staf, STOP, dan KELAR dari HP Android. Pasang android/dist/pixel-hq-hp.apk dari repo ini, lalu ketik kodenya. Lewat ntfy.sh, isinya dienkripsi. KIRIM di bawah juga menentukan kapan HP bunyi."));
+      .child(div().text_size(10).text_color(t.dim).child("Papan kanban di HP Android: tambah task, KERJAKAN, jawab staf, STOP, GABUNG, dan BUAT PR. Pasang android/dist/pixel-hq-hp.apk dari repo ini, lalu ketik kodenya. Lewat ntfy.sh, isinya dienkripsi. KIRIM di bawah juga menentukan kapan HP bunyi."));
   }
 
   pushRow(compact) {

@@ -10,8 +10,8 @@
 // - webcrypto.subtle: di Herdr 0.1.18 satu panggilan importKey bikin seluruh aplikasinya crash.
 // - createHash().update(byte) dan Buffer.toString(): di Herdr 0.1.21 Windows byte-nya dianggap kosong, tanpa error.
 //
-// Pesan lama yang dikirim ulang (oleh server atau orang lain) gak berbahaya: tiap perintah terikat ke satu pertanyaan
-// (resultAt) atau satu kali jalan (sentAt), jadi yang udah lewat ditolak mesin kanban.
+// Pesan lama yang dikirim ulang (oleh server atau orang lain) gak berbahaya: tiap perintah terikat ke satu keadaan kartu
+// (stampOf), dan yang bisa menyalakan agent atau mengubah repo (FRESH) juga cuma berlaku sekali dan sehari.
 import { randomBytes } from "crypto";
 import { WebSocket } from "websocket";
 
@@ -148,20 +148,61 @@ export function stateOf(t) {
   if (t.checking || t.checkWanted || t.reviewing) return "cek";
   return t.sentAt ? "jalan" : "tunggu";
 }
+// Penanda keadaan kartu yang dilihat di HP; perintahnya ditolak kalau kartunya udah berubah sejak itu.
+export function stampOf(t) {
+  if (t.column === "todo") return t.created ?? 0;
+  if (t.column === "done") return t.finishedAt ?? 0;
+  if (t.failed) return t.failedAt ?? 0;
+  return stateOf(t) === "nanya" ? t.resultAt ?? 0 : t.sentAt ?? 0;
+}
+// Tombol yang boleh muncul di HP, dan sekaligus izinnya: mesin kanban memeriksa daftar yang sama waktu perintahnya datang.
+// Syaratnya sama dengan tombol di dialog kanban. PILIH INI (adu) sengaja gak ada: hasilnya perlu dibandingkan di komputer.
+const busy = (t) => t.mergeWanted || t.merging || t.dropWanted != null || t.prWanted || t.prBusy || t.trashWanted;
+export function actionsOf(t) {
+  if (t.column === "todo") return t.repeat || t.splitWanted || t.plan?.length ? ["hapus"] : ["kerjakan", "hapus"];
+  if (t.column === "doing") return t.failed ? ["ulang"] : [];
+  if (!t.wtPath || !t.wtBranch || t.merged || t.duelLost || (t.duel && !t.duelWon) || busy(t)) return [];
+  return t.wtBase && !t.prUrl ? ["gabung", "pr"] : ["gabung"];
+}
+const LETTER = { kerjakan: "k", hapus: "h", ulang: "u", gabung: "g", pr: "p" };
 const RANK = { nanya: 0, gagal: 1, stop: 2, jalan: 3, cek: 4, tahan: 5, tunggu: 6, antre: 7, kelar: 8 };
 export function cardOf(t, loud) {
-  const s = stateOf(t), c = { i: t.id, s, t: cut(t.title, 90), p: cut(t.spaceName, 24) };
+  const s = stateOf(t), c = { i: t.id, s, t: cut(t.title, 90), p: cut(t.spaceName, 24), k: stampOf(t) };
+  const may = actionsOf(t).map((a) => LETTER[a]).join("");
+  if (may) c.o = may;
   if (t.agentName) c.a = cut(t.agentName, 24);
   if (s === "nanya") {
-    c.k = t.resultAt ?? 0; c.q = tail(t.result, 900);
+    c.q = tail(t.result, 900);
     const ch = (Array.isArray(t.choices) ? t.choices : []).filter((x) => typeof x === "string" && x.trim()).slice(0, 5);
     if (ch.length) c.c = ch.map((x) => cut(x, 300));
     if (loud) c.l = 1;
-  } else if (t.sentAt && t.column === "doing" && !t.failed) c.k = t.sentAt;
+  }
   if (t.failed) c.e = cut(t.failed, 160);
   if (s === "kelar" && t.result) c.r = cut(t.result.replace(/\s+/g, " "), 160);
+  if (s === "kelar" && t.mergeErr) c.e = cut(t.note, 160);
+  if (s === "kelar" && busy(t)) c.r = cut(t.note, 160); // "Menggabungkan…"
+  if (s === "antre" && typeof t.startAt === "number") c.j = t.startAt;
   if (t.stopWanted) c.w = 1;
   return c;
+}
+// Isi lengkap satu kartu, dikirim cuma kalau diminta HP. Versi pesannya 2, jadi aplikasi 3.0 gak mengiranya papan.
+export function detailOf(t, reply, now, max = MAX_PLAIN) {
+  const d = { i: t.id, k: stampOf(t), t: cut(t.title, 200) };
+  const text = { x: [t.detail, 500], r: [t.result, 1300], v: [t.reviewLog, 600], n: [t.impact?.n ? t.impact.text : "", 500], e: [t.failed || (t.mergeErr && t.note), 400] };
+  if (t.impact?.n) d.u = [t.impact.n, t.impact.uses];
+  if (t.reviewOk) d.o = 1;
+  if (t.diff) d.g = [t.diff.files, t.diff.add, t.diff.del];
+  if (t.cost > 0) d.c = Math.round(t.cost * 100) / 100;
+  if (t.tokens > 0) d.l = t.tokens;
+  if (t.ranModel || t.model) d.m = cut(t.ranModel ?? t.model, 24);
+  if (t.sentAt && (t.finishedAt || t.failedAt)) d.s = (t.finishedAt ?? t.failedAt) - t.sentAt;
+  if (t.wtBranch) d.b = [cut(t.wtBranch, 60), cut(t.merged || t.wtBase, 60), t.merged ? 1 : 0];
+  if (/^https:\/\//.test(t.prUrl ?? "") && t.prUrl.length < 300) d.w = t.prUrl;
+  const out = { v: 2, at: now, id: reply, d };
+  for (let f = 1; ; f *= 0.7) {
+    for (const [key, [s, n]] of Object.entries(text)) if (s) d[key] = cut(s, Math.max(20, Math.round(n * f)));
+    if (f < 0.05 || utf8(JSON.stringify(out)).length <= max) return out;
+  }
 }
 // tasks: isi papan. loud: Set "id:pertanyaan" yang boleh membunyikan HP. extra: { n: kabar, r: jawaban atas perintah }.
 export function snapshot(tasks, { now, loud = new Set(), extra = {}, max = MAX_PLAIN } = {}) {
@@ -178,15 +219,40 @@ export function snapshot(tasks, { now, loud = new Set(), extra = {}, max = MAX_P
   return out;
 }
 
+// Space, kuota, dan staf buat layar HP. Nama space dipakai lagi waktu HP bikin task (spaceNamed).
+const SPACE_LEN = 40;
+export const spaceNamed = (sps, name) => sps.find((s) => cut(s.name, SPACE_LEN) === name) ?? null;
+export const spaceNames = (sps) => [...new Set(sps.map((s) => cut(s.name, SPACE_LEN)).filter(Boolean))].slice(0, 12);
+export function usageOf(u, now) {
+  const one = (w) => (typeof w?.used === "number" && typeof w.resets === "number" && w.resets * 1000 > now ? [Math.round(w.used), w.resets] : 0);
+  const s = one(u?.session), w = one(u?.week);
+  return s || w ? [s, w] : null;
+}
+const BUSY = { blocked: 0, working: 1, done: 2 };
+// staff: [{ name, program, status, since (ms) }] -> [nama, program, keadaan, sejak (detik)], yang sibuk duluan
+export const crewOf = (staff) => [...staff].sort((a, b) => (BUSY[a.status] ?? 3) - (BUSY[b.status] ?? 3)).slice(0, 8)
+  .map((a) => [cut(a.name, 20), cut(a.program, 16).toLowerCase(), a.status, Math.floor(a.since / 1000)]);
+
+// Perintah yang menyalakan agent, menghapus, atau mengubah repo: cuma berlaku sekali (id-nya diingat) dan selama FRESH_MS.
+export const FRESH = ["baru", "kerjakan", "hapus", "ulang", "gabung", "pr"];
+export const FRESH_MS = 86400000;
 // Perintah dari HP yang bentuknya benar, atau null. Dicek lagi terhadap isi papan di kanban.js.
 export function parseCommand(text) {
   let x; try { x = JSON.parse(text); } catch { return null; }
   if (!x || x.v !== 1 || typeof x.id !== "string" || !/^[\w-]{1,40}$/.test(x.id)) return null;
-  if (x.c === "sync") return { id: x.id, c: "sync" };
-  if (!["jawab", "kelar", "stop"].includes(x.c) || typeof x.i !== "string" || typeof x.k !== "number") return null;
-  const text2 = x.c === "jawab" && typeof x.x === "string" ? x.x.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, "").trim().slice(0, 2000) : "";
+  if (x.c === "sync") return { id: x.id, c: "sync", w: x.w === 1 };
+  const clean = (s, n) => (typeof s === "string" ? s.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, "").trim().slice(0, n) : "");
+  if (FRESH.includes(x.c) && typeof x.a !== "number") return null;
+  if (x.c === "baru") {
+    const title = clean(x.x, 200).replace(/\n+/g, " "), f = typeof x.f === "string" ? x.f : "";
+    if (!title || typeof x.p !== "string") return null;
+    return { id: x.id, c: "baru", a: x.a, x: title, d: clean(x.d, 4000), p: x.p, m: typeof x.m === "string" ? x.m : "", run: f.includes("k"), review: f.includes("r"), worktree: f.includes("w") };
+  }
+  if (x.c === "lihat" && typeof x.i === "string") return { id: x.id, c: "lihat", i: x.i };
+  if (!["jawab", "kelar", "stop", ...FRESH].includes(x.c) || typeof x.i !== "string" || typeof x.k !== "number") return null;
+  const text2 = x.c === "jawab" ? clean(x.x, 2000) : "";
   if (x.c === "jawab" && !text2) return null;
-  return { id: x.id, c: x.c, i: x.i, k: x.k, x: text2 };
+  return { id: x.id, c: x.c, i: x.i, k: x.k, x: text2, ...(FRESH.includes(x.c) ? { a: x.a } : {}) };
 }
 
 // ---- Sambungannya. Dipakai mesin kanban: sync() tiap putaran, take() ambil perintah, publish() kirim papan.

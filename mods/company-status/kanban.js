@@ -14,13 +14,14 @@
 // AGENT per task (Codex, OpenCode, dll.).
 // Versi 3.0: aplikasi HP (hp.js), PECAH satu tujuan jadi beberapa task (kanban-plan.js), SISA KUOTA, BUAT PR dan BUANG
 // worktree (kanban-git.js), level staf dan piala (level.js), dan worktree di WSL dari Herdr Windows.
+// Versi 3.2: kanban di aplikasi HP (tambah task, KERJAKAN, HAPUS, ULANGI, GABUNG, BUAT PR, detail kartu, kuota, staf).
 import { agents, terminals, spaces, panes, shared, setShared, hc, run, exec, window, home, appHome, readTextFile, writeTextFile, notify, knownAgents } from "herdr";
 import { readState } from "./state.js";
 import { opts, makeWorktree, gitStart, gitDiff, mergeWorktree, dropWorktree, discardWorktree, firstRepo, openPr, prState } from "./kanban-git.js";
 import { reviewCommand, parseReview, reviewFixPrompt, REVIEW_FIXES } from "./kanban-review.js";
 import { planCommand, parsePlan } from "./kanban-plan.js";
 import { mapCommand, parseMap, impactCommand, parseImpact, mapHint } from "./kanban-map.js";
-import { HpLink, newCode, parseCode, snapshot } from "./hp.js";
+import { HpLink, newCode, parseCode, snapshot, detailOf, actionsOf, stampOf, spaceNamed, spaceNames, usageOf, crewOf, FRESH, FRESH_MS } from "./hp.js";
 import { addScore, levelsOf } from "./level.js";
 
 const file = () => `${appHome()}/pixel-hq-kanban.json`;
@@ -232,6 +233,18 @@ export function nextRun(atTime, repeat, fromMs) {
   d.setHours(h, m, 0, 0); // pergantian jam musim panas
   return d.getTime();
 }
+// Hasil dari satu kali jalan, dibuang waktu task dijalankan (lagi). Sama persis dengan RUNTIME di company-kanban/main.js (dicek v32.test.js).
+export const RUNTIME = ["sentAt", "agent", "seen", "byTab", "oldPanes", "finishedAt", "preIdx", "prevSaved", "prevModel", "prevEffort", "tries", "failed", "failedAt", "overdue", "result", "resultWanted", "resultAt",
+  "startedAt", "stopWanted", "stopped", "asking", "askingSince", "askedMs", "held", "noHold", "notifyDone", "cost", "tokens", "costStart", "tokStart",
+  "checkWanted", "checking", "checkAt", "checkRounds", "checkOk", "checkLog", "idleAt", "fixAt", "overCost", "resultFrom", "choices", "diff", "git", "logged", "agentName", "ranModel",
+  "reviewing", "reviewSkip", "reviewRounds", "reviewOk", "reviewErr", "reviewLog", "reviewCost", "mergeWanted", "merging", "mergeNext", "mergeRounds", "mergeErr", "merged", "dropWanted",
+  "answered", "fromSpare", "splitWanted", "plan", "planErr", "planCost", "prWanted", "prBusy", "prUrl", "prDraft", "prState", "prCi", "trashWanted", "trashTries", "trashed", "duelWon", "duelLost", "impact", "impactWanted"];
+// Jalankan (atau ulangi) task: sama dengan KERJAKAN dan ULANGI di dialog kanban.
+export function startTask(t, note, now) {
+  for (const k of [...RUNTIME, "restore"]) delete t[k];
+  if (t.column === "todo") for (const k of ["startAt", "atTime", "repeat", "runNow", "spare"]) delete t[k];
+  t.column = "doing"; t.startedAt = now; t.note = note;
+}
 const COPY = ["review", "app", "appName", "title", "detail", "space", "spaceName", "model", "effort", "priority", "limitMin", "limitStop", "costMax", "check", "worktree", "target", "targetName", "images"];
 export function runCopy(t, at) {
   const c = { id: `k${at.toString(36)}${Math.random().toString(36).slice(2, 5)}`, column: "doing", created: at, order: at, startedAt: at, fromRepeat: t.id,
@@ -326,7 +339,8 @@ export function importInbox(d, entries, sps, pns, now) {
     d.imported = [...(Array.isArray(d.imported) ? d.imported : []), e.id].slice(-MAX_IMPORTED);
     if (!title) continue;
     const at = now + added;
-    const t = { id: e.id, title, detail: str(e.detail, 8000), space: where.sp.id, spaceName: where.sp.name, column: e.column === "doing" ? "doing" : "todo", created: at, order: at, source: "terminal" };
+    const t = { id: e.id, title, detail: str(e.detail, 8000), space: where.sp.id, spaceName: where.sp.name, column: e.column === "doing" ? "doing" : "todo", created: at, order: at, source: e.source === "hp" ? "hp" : "terminal" };
+    const from = t.source === "hp" ? "HP" : "terminal";
     if (MODELS.includes(e.model)) t.model = e.model;
     if (EFFORTS.includes(e.effort)) t.effort = e.effort;
     if (e.priority === "tinggi" || e.priority === "rendah") t.priority = e.priority;
@@ -342,9 +356,9 @@ export function importInbox(d, entries, sps, pns, now) {
     const clock = parseClock(e.atTime);
     if (clock) { t.atTime = clock; if (REPEATS[e.repeat]) t.repeat = e.repeat; t.startAt = nextRun(clock, t.repeat, now); t.column = "todo"; }
     const missed = where.missed ? ` (space "${str(e.spaceName, 60)}" gak ada, masuk ke ${where.sp.name})` : "";
-    if (t.column === "doing") { t.startedAt = at; t.note = `Dari terminal, nunggu dikirim ke agent…${missed}`; }
-    else if (t.startAt) t.note = `Dijadwalkan dari terminal: ${t.repeat ? `${REPEATS[t.repeat]} ${t.atTime}` : fmtClock(t.startAt / 1000, now)}${missed}`;
-    else t.note = `Ditambah dari terminal${missed}`;
+    if (t.column === "doing") { t.startedAt = at; t.note = `Dari ${from}, nunggu dikirim ke agent…${missed}`; }
+    else if (t.startAt) t.note = `Dijadwalkan dari ${from}: ${t.repeat ? `${REPEATS[t.repeat]} ${t.atTime}` : fmtClock(t.startAt / 1000, now)}${missed}`;
+    else t.note = `Ditambah dari ${from}${missed}`;
     d.tasks.push(t);
     added++;
   }
@@ -363,7 +377,8 @@ export function patchOf(a, b) {
 // Task yang dihapus, dipindah kolom, atau diulang sejak mesin membacanya dilewati: pilihan kamu menang.
 // Perubahan lain dari dialog (prioritas, urutan, STOP) tetap ada, karena cuma kunci yang diubah mesin yang ditimpa.
 // Task baru dari mesin (dari terminal, salinan jadwal) ditambahkan kalau belum ada, dan daftar `imported` digabung.
-export function mergeInto(fresh, patches, added = [], imported = null) {
+// `gone`: task Antrean yang dihapus dari HP; yang keburu dijalankan dibiarkan.
+export function mergeInto(fresh, patches, added = [], imported = null, gone = []) {
   if (!Array.isArray(fresh.tasks)) fresh.tasks = [];
   for (const { id, before, patch } of patches) {
     const cur = fresh.tasks.find((x) => x.id === id);
@@ -371,6 +386,7 @@ export function mergeInto(fresh, patches, added = [], imported = null) {
     for (const k of patch.del) delete cur[k];
     Object.assign(cur, patch.set);
   }
+  if (gone.length) fresh.tasks = fresh.tasks.filter((x) => !(gone.includes(x.id) && x.column === "todo"));
   for (const t of added) if (!fresh.tasks.some((x) => x.id === t.id)) fresh.tasks.push(t);
   if (Array.isArray(imported) && imported.length) {
     fresh.imported = [...new Set([...(Array.isArray(fresh.imported) ? fresh.imported : []), ...imported])].slice(-MAX_IMPORTED);
@@ -396,6 +412,7 @@ export class KanbanEngine {
       set: (topic, id) => setShared("pixel-hq.hp-last", { topic, id }),
     });
     this.news = []; this.acks = []; this.loud = new Set(); this.rung = new Set(); this.hpSig = ""; this.hpAt = 0; this.hpBusy = false; this.hpForce = false;
+    this.crewSig = ""; this.hpSeen = 0; this.since = new Map(); // since: alamat staf -> { status, at }, buat gambar staf di HP
     this.scored = false;
   }
 
@@ -439,22 +456,36 @@ export class KanbanEngine {
   }
 
   // Papan ke aplikasi HP. Dikirim kalau ada yang berubah; yang gak mendesak dikumpulkan dulu (ntfy.sh membatasi 250 pesan sehari).
-  async sendHp(tasks, cfg, now) {
+  async sendHp(tasks, cfg, now, crew, sps) {
     if (this.hpBusy) return;
     if (this.away(cfg.mode)) for (const t of tasks) if (t.asking && !t.failed) this.loud.add(`${t.id}:${t.resultAt ?? 0}`);
     for (const k of this.loud) if (!tasks.some((t) => t.asking && `${t.id}:${t.resultAt ?? 0}` === k)) this.loud.delete(k);
     const news = this.news.slice(0, 5), acks = this.acks.slice(0, 10);
-    const snap = snapshot(tasks, { now, loud: this.loud, extra: { ...(news.length ? { n: news } : {}), ...(acks.length ? { r: acks } : {}) } });
-    const sig = JSON.stringify(snap.b), rung = new Set(snap.b.filter((c) => c.l).map((c) => `${c.i}:${c.k}`)), ring = [...rung].some((k) => !this.rung.has(k));
+    const use = usageOf(await this.state(USAGE, 20000), now), z = spaceNames(sps);
+    const snap = snapshot(tasks, { now, loud: this.loud, extra: { z, f: crew, ...(use ? { u: use } : {}), ...(news.length ? { n: news } : {}), ...(acks.length ? { r: acks } : {}) } });
+    const sig = JSON.stringify([snap.b, z]), crewSig = JSON.stringify(crew), rung = new Set(snap.b.filter((c) => c.l).map((c) => `${c.i}:${c.k}`)), ring = [...rung].some((k) => !this.rung.has(k));
     const urgent = news.length > 0 || acks.length > 0 || this.hpForce || ring;
-    if (!urgent && (sig === this.hpSig || now - this.hpAt < 20000)) return;
+    // staf berganti keadaan terus: dikirim sendiri kalau aplikasinya barusan dibuka, atau paling sering 10 menit sekali kalau
+    // ada widget di HP. Selain itu ikut papan berikutnya.
+    const every = now - this.hpSeen < 120000 ? 30000 : shared("pixel-hq.hp-widget") ? 600000 : Infinity;
+    const watching = now - this.hpAt >= every && crewSig !== this.crewSig;
+    if (!urgent && !watching && (sig === this.hpSig || now - this.hpAt < 20000)) return;
     this.hpBusy = true;
     try {
       if (await this.hp.publish(snap, now)) {
-        this.hpSig = sig; this.rung = rung; this.hpAt = now; this.hpForce = false;
+        this.hpSig = sig; this.crewSig = crewSig; this.rung = rung; this.hpAt = now; this.hpForce = false;
         this.news = this.news.filter((x) => !news.includes(x)); this.acks = this.acks.filter((x) => !acks.includes(x));
       }
     } finally { this.hpBusy = false; }
+  }
+  // Keadaan tiap staf buat strip di HP. `since` dihitung sejak mesin ini melihat keadaannya berganti.
+  crew(ag, now) {
+    for (const k of this.since.keys()) if (!ag.some((a) => a.address === k)) this.since.delete(k);
+    return crewOf(ag.map((a) => {
+      let x = this.since.get(a.address);
+      if (x?.status !== a.status) this.since.set(a.address, x = { status: a.status, at: now });
+      return { name: staffName(a), program: a.program?.key ?? a.program?.name ?? a.app ?? "", status: String(a.status ?? "idle"), since: x.at };
+    }));
   }
   hpStatus(seen) {
     try {
@@ -690,12 +721,38 @@ export class KanbanEngine {
       };
 
       // perintah dari aplikasi HP. Tiap perintah terikat ke satu pertanyaan / satu kali jalan, yang udah lewat ditolak.
+      const phoneTasks = []; // task baru dari HP, dimasukkan bareng task dari terminal di bawah
+      const ackTo = (id) => (m, ok = false) => { this.acks = [...this.acks, { id, ok, m }].slice(-10); };
       for (const c of hpOn ? this.hp.take() : []) {
-        this.hpStatus(now);
-        if (c.c === "sync") { this.hpForce = true; continue; }
-        const t = byId.get(c.i), a = t?.agent ? ag.find((x) => x.address === t.agent) : null;
-        const ack = (m, ok = false) => { this.acks = [...this.acks, { id: c.id, ok, m }].slice(-10); };
+        this.hpStatus(now); this.hpSeen = now;
+        if (c.c === "sync") { this.hpForce = true; if (Boolean(shared("pixel-hq.hp-widget")) !== c.w) setShared("pixel-hq.hp-widget", c.w || null); continue; }
+        const t = byId.get(c.i), a = t?.agent ? ag.find((x) => x.address === t.agent) : null, ack = ackTo(c.id);
+        if (FRESH.includes(c.c)) {
+          if ((d.imported ?? []).includes(c.id) || phoneTasks.some((x) => x.id === c.id)) continue; // dikirim ulang: udah dikerjakan
+          if (now - c.a > FRESH_MS) { ack("Perintahnya udah lebih dari sehari, gak dijalankan"); continue; }
+        }
+        if (c.c === "baru") {
+          const sp = spaceNamed(sps, c.p);
+          if (!sp) { ack(`Space "${c.p}" udah gak ada`); continue; }
+          phoneTasks.push({ id: c.id, title: c.x, detail: c.d, spaceName: sp.name, model: c.m, review: c.review, worktree: c.worktree, column: c.run ? "doing" : "todo", created: now, source: "hp" });
+          continue;
+        }
         if (!t) { ack("Task-nya udah dihapus"); continue; }
+        if (c.c === "lihat") { this.hp.publish(detailOf(t, c.id, now), now).then(() => this.hpStatus(), () => {}); continue; }
+        if (FRESH.includes(c.c)) {
+          if (!actionsOf(t).includes(c.c) || stampOf(t) !== c.k) { ack("Kartunya udah berubah, cek lagi"); continue; }
+          d.imported = [...(d.imported ?? []), c.id].slice(-MAX_IMPORTED); changed = true;
+          if (c.c === "kerjakan") { startTask(t, "Dari HP, nunggu dikirim ke agent…", now); ack("Mulai dikerjakan", true); }
+          else if (c.c === "ulang") { startTask(t, "Diulang dari HP, nunggu dikirim ke agent…", now); ack("Diulang", true); }
+          else if (c.c === "gabung") { t.mergeWanted = true; delete t.mergeErr; note(t, "Mau digabung…"); ack("Mau digabung", true); }
+          else if (c.c === "pr") { t.prWanted = true; delete t.mergeErr; note(t, "Mau dibuatkan PR…"); ack("Mau dibuatkan PR", true); }
+          else { // hapus. Gambar lampirannya dibuang dialog kanban (sweepImages)
+            d.tasks = d.tasks.filter((x) => x !== t); byId.delete(t.id);
+            for (const x of d.tasks) if (x.after === t.id) { delete x.after; delete x.afterTitle; delete x.carry; }
+            ack("Task dihapus", true);
+          }
+          continue;
+        }
         if (c.c === "stop") {
           if (t.column !== "doing" || t.failed || !t.sentAt || t.sentAt !== c.k) { ack("Task-nya udah gak jalan"); continue; }
           t.stopWanted = true; changed = true; ack("Dihentikan", true); continue;
@@ -1125,6 +1182,11 @@ export class KanbanEngine {
         if (importInbox(d, Array.isArray(inbox) ? inbox : inbox.tasks, sps, pns, now) || JSON.stringify(d.imported ?? []) !== importedBefore) changed = true;
       }
 
+      if (phoneTasks.length) {
+        importInbox(d, phoneTasks, sps, pns, now); changed = true;
+        for (const x of phoneTasks) ackTo(x.id)(x.column === "doing" ? "Task dibuat, mulai dikerjakan" : "Masuk antrean", true);
+      }
+
       // cek yang task-nya udah gak ngecek (dihentikan, dihapus, dipindah): lupakan hasilnya
       for (const k of [...this.checks.keys()]) if (!d.tasks.some((t) => ((t.checking || t.reviewing || t.impactWanted) && k.startsWith(`${t.id}:${t.sentAt}:`)) || (t.splitWanted && k === `${t.id}:pecah`))) this.checks.delete(k);
       const live = (x) => x.column === "doing" && !x.failed;
@@ -1137,7 +1199,7 @@ export class KanbanEngine {
         checking: d.tasks.filter((x) => live(x) && (x.checking || x.checkWanted || x.reviewing)).length,
       };
       if (changed) await this.save(raw, d, before);
-      if (hpOn) { this.sendHp(d.tasks, hpCfg, now).then(() => this.hpStatus(), () => {}); }
+      if (hpOn) { this.sendHp(d.tasks, hpCfg, now, this.crew(ag, now), sps).then(() => this.hpStatus(), () => {}); }
       return changed;
     } finally { this.busy = false; }
   }
@@ -1146,7 +1208,7 @@ export class KanbanEngine {
   // baca ulang dan terapkan lagi perubahan mesin di atasnya. Dulu perubahan itu dibuang, jadi task yang barusan
   // dikirim (hc send) kehilangan tanda `sentAt` dan dikirim lagi di putaran berikutnya.
   async save(raw, d, before) {
-    const patches = [], added = d.tasks.filter((t) => !before.has(t.id));
+    const patches = [], added = d.tasks.filter((t) => !before.has(t.id)), gone = [...before.keys()].filter((id) => !d.tasks.some((t) => t.id === id));
     for (const t of d.tasks) {
       const b = before.get(t.id), patch = b && patchOf(b, t);
       if (patch) patches.push({ id: t.id, before: b, patch });
@@ -1157,7 +1219,7 @@ export class KanbanEngine {
       expected = await readTextFile(file()).catch(() => null);
       let fresh = null; try { fresh = expected ? JSON.parse(expected) : { tasks: [] }; } catch {}
       if (!fresh || typeof fresh !== "object") return false;
-      text = JSON.stringify(mergeInto(fresh, patches, added, d.imported), null, 2);
+      text = JSON.stringify(mergeInto(fresh, patches, added, d.imported, gone), null, 2);
     }
     return false;
   }

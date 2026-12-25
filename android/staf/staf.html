@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- Strip staf di aplikasi HP. Gambarnya duck.js dan cast.js yang sama dengan di Herdr: build.sh menempelkannya di tanda @CAST@
+     dan @DUCK@. div() di bawah meniru bagian gpui-kit yang dipakai duck.js. Datanya dari Main.java lewat show(). -->
+<html lang="id"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;background:#11111b;overflow-y:hidden;-webkit-user-select:none;user-select:none}
+body{scrollbar-width:none}body::-webkit-scrollbar{display:none}
+#s{display:flex;align-items:flex-end;height:100%;width:max-content;min-width:100%;box-sizing:border-box;border-bottom:1px solid #313244}
+.o{flex:none;width:104px;text-align:center;font:11px/15px sans-serif;color:#cdd6f4}
+.o>i{display:block;height:58px;position:relative}
+.o>i>div{margin-left:4px}
+.o b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.o span{display:block;font-size:10px;line-height:14px;padding-bottom:3px}
+</style></head><body><div id="s"></div><script>
+"use strict";
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+class El {
+  constructor() { this.e = document.createElement("div"); this.at = { top: 0, left: 0 }; }
+  set(k, v) { this.e.style[k] = v; return this; }
+  absolute() { return this.set("position", "absolute"); }
+  relative() { return this.set("position", "relative"); }
+  flex_none() { return this; }
+  left(v) { this.at.left = v; return this.set("left", `${v}px`); }
+  top(v) { this.at.top = v; return this.set("top", `${v}px`); }
+  w(v) { return this.set("width", `${v}px`); }
+  h(v) { return this.set("height", `${v}px`); }
+  bg(c) { return this.set("background", c); }
+  child(x) { if (x) this.e.append(x.e); return this; }
+  children(l) { for (const x of l) this.child(x); return this; }
+  when(c, f) { return c ? f(this) : this; }
+  // period = bolak-balik. Posisi digerakkan lewat transform, biar gak menghitung ulang tata letak tiap gambar.
+  loop(prop, { from, to, period = 1000, easing = "ease-in-out" }) {
+    const f = (v) => (prop === "opacity" ? { opacity: v } : { transform: `translate${prop === "top" ? "Y" : "X"}(${v - this.at[prop]}px)` });
+    this.e.animate([f(from), f(to)], { duration: period / 2, iterations: Infinity, direction: "alternate", easing });
+    return this;
+  }
+}
+const div = () => new El();
+const { castOf, castSoon, castQueue } = (() => {
+/*@CAST@*/
+return { castOf, castSoon, castQueue };
+})();
+const { duckMood, mood, speciesOf } = (() => {
+/*@DUCK@*/
+return { duckMood, mood, speciesOf };
+})();
+const STATE = { working: ["Kerja", "#f9b84a"], blocked: ["Nunggu kamu", "#f5c2e7"], done: ["Kelar", "#a6e3a1"], idle: ["Santai", "#a6adc8"] };
+let last = [];
+// list: [[nama, program, keadaan, sejak (detik)], ...]. Yang gak berubah gak digambar ulang, jadi geraknya gak tersentak.
+function show(list) {
+  last = list;
+  const s = document.getElementById("s"), old = new Map([...s.children].map((o) => [o.dataset.k, o]));
+  s.replaceChildren(...list.map(([name, program, status, since]) => {
+    const m = mood(status, Date.now() - since * 1000), k = `${name}\n${program}\n${status}\n${m}`;
+    if (old.has(k)) return old.get(k);
+    const o = document.createElement("div"), pic = document.createElement("i"), b = document.createElement("b"), t = document.createElement("span"), [label, color] = STATE[status] ?? STATE.idle;
+    o.className = "o"; o.dataset.k = k; b.textContent = name; t.textContent = m === "snooze" ? "Tidur" : label; t.style.color = color;
+    pic.append(duckMood(m, 56, { still, species: speciesOf(program), who: name }).e);
+    o.append(pic, b, t);
+    return o;
+  }));
+}
+setInterval(() => show(last), 30000); // santai kelamaan jadi tidur
+</script></body></html>
