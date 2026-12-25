@@ -13,7 +13,9 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.SpannableStringBuilder;
 import android.text.InputType;
+import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -25,6 +27,7 @@ import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.IOException;
@@ -34,11 +37,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /** Semua layarnya: menghubungkan ke komputer, terkunci, papan kanban, detail satu kartu, isi satu staf, dan task baru. */
 public final class Main extends Ui {
-    private static final int BOARD = 0, DETAIL = 1, NEW = 2, STAFF = 3;
+    private static final int BOARD = 0, DETAIL = 1, NEW = 2, STAFF = 3, DIFF = 4;
     private static final int TODO = 0, DOING = 1, DONE = 2;
     private static final String[] MODELS = {"Bawaan", "opus", "sonnet", "haiku", "fable"};
     private static final int ASK_UNLOCK = 2, ASK_PHOTO = 3;
@@ -46,6 +50,8 @@ public final class Main extends Ui {
     private static final long LOCK_MS = 5 * 60000;
     /** Selama aplikasinya kebuka, komputer dikasih tahu tiap segini, biar staf yang berubah langsung dikirim (sendHp di kanban.js). */
     private static final long HERE_MS = 4 * 60000;
+    private static final String RAW = "https://raw.githubusercontent.com/Dzuuul/custom-mod-pixelhq-herdr/main/";
+    private static final long VERSION_MS = 12 * 3600000L;
 
     // 0 = terkunci / lagi dipakai. Bertahan selama prosesnya hidup, jadi bolak-balik aplikasi gak minta kunci terus.
     private static long unlockedAt, leftAt;
@@ -59,7 +65,7 @@ public final class Main extends Ui {
     // papan
     private View boardView, notifHint, powerHint;
     private LinearLayout list, quota, strip, asks;
-    private TextView status, stripButton, lockHint;
+    private TextView status, stripButton, lockHint, pcHint, newHint;
     private TextView[] tabs;
     private WebView web;
     private boolean webReady;
@@ -77,6 +83,13 @@ public final class Main extends Ui {
     private String staffAt, staffShown, staffAsked, staffDraft = "";
     private JSONObject staff;
     private final Runnable here = this::here;
+    // perubahan kode satu task: daftar filenya, lalu isi satu file (datang sepotong-sepotong)
+    private String diffId, diffFile;
+    private JSONObject diffList;
+    private final StringBuilder diffText = new StringBuilder();
+    private int diffNext;
+    private ScrollView diffShown;
+    private String diffAt; // file yang lagi tampil di diffShown
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -131,10 +144,12 @@ public final class Main extends Ui {
         if (System.currentTimeMillis() - syncAt > 60000) { syncAt = System.currentTimeMillis(); Sync.send(this, Sync.hello(this), null); }
         Sync.MAIN.removeCallbacks(here);
         Sync.MAIN.postDelayed(here, HERE_MS);
+        checkVersion();
         update();
     }
     private void here() {
-        Sync.send(this, Sync.command("sync", "w", Widget.ids(this).length > 0 ? 1 : 0, "q", 1), null);
+        // komputernya lama gak ada kabar: sekalian minta papan, biar ketahuan masih menjawab atau gak
+        Sync.send(this, Sync.heard(HERE_MS) ? Sync.command("sync", "w", Widget.ids(this).length > 0 ? 1 : 0, "q", 1) : Sync.hello(this), null);
         Sync.MAIN.postDelayed(here, HERE_MS);
     }
 
@@ -151,7 +166,8 @@ public final class Main extends Ui {
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) { update(); }
 
     @Override public void onBackPressed() {
-        if (page != BOARD && !locked() && store.code() != null) { page = BOARD; route(); } else super.onBackPressed();
+        if (page == DIFF && !locked()) { if (diffFile != null) { diffFile = null; drawDiff(); } else openDetail(diffId); }
+        else if (page != BOARD && !locked() && store.code() != null) { page = BOARD; route(); } else super.onBackPressed();
     }
 
     /** Tampilkan layar yang seharusnya: hubungkan dulu, lalu buka kunci, lalu halaman yang lagi dibuka. */
@@ -161,6 +177,7 @@ public final class Main extends Ui {
         if (page == NEW && store.board().has("z")) setContentView(newTask());
         else if (page == DETAIL) { detailShown = null; if (wantDetail) { wantDetail = false; askDetail(); } drawDetail(); }
         else if (page == STAFF) { staffShown = null; if (staffAsked == null) askStaff(); drawStaffPage(); }
+        else if (page == DIFF) drawDiff();
         else { if (boardView == null) boardView = board(); setContentView(boardView); update(); }
     }
 
@@ -290,6 +307,10 @@ public final class Main extends Ui {
             catch (RuntimeException e) { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
         }), 10);
         body.addView(powerHint);
+        pcHint = gap(text("", 14, AMBER), 10);
+        body.addView(pcHint);
+        newHint = gap(button("", GREEN, v -> browse("https://github.com/Dzuuul/custom-mod-pixelhq-herdr/raw/main/android/dist/pixel-hq-hp.apk")), 10);
+        body.addView(newHint);
         lockHint = gap(text("HP ini belum punya kunci layar, jadi siapa pun yang memegangnya bisa menyuruh agent kamu.", 13, AMBER), 10);
         body.addView(lockHint);
         quota = row();
@@ -300,6 +321,7 @@ public final class Main extends Ui {
         body.addView(asks);
         list = column();
         body.addView(list);
+        body.addView(gap(text("Pixel HQ " + version(), 12, DIM), 24));
         body.addView(gap(button("Putuskan dari komputer", DIM, v -> confirm("Putuskan HP ini? Buat menyambung lagi, ketik kodenya lagi.", "Putuskan", () -> {
             stopService(new Intent(this, Sync.class));
             getSystemService(NotificationManager.class).cancelAll();
@@ -335,8 +357,15 @@ public final class Main extends Ui {
         if (page != BOARD || boardView == null) return;
         long at = store.boardAt();
         String when = at == 0 ? "Nunggu papan dari komputer…" : "Papan " + clock(at);
-        status.setText(Sync.trouble.isEmpty() ? when : Sync.trouble + (at == 0 ? "" : " · " + when));
-        status.setTextColor(Sync.trouble.isEmpty() ? DIM : AMBER);
+        boolean silent = Sync.silent();
+        status.setText(silent ? "Komputer gak menjawab" : Sync.trouble.isEmpty() ? when : Sync.trouble + (at == 0 ? "" : " · " + when));
+        status.setTextColor(silent ? RED : Sync.trouble.isEmpty() ? DIM : AMBER);
+        pcHint.setVisibility(silent ? View.VISIBLE : View.GONE);
+        pcHint.setText("Komputernya gak menjawab. Mungkin mati, tidur, gak ada internet, atau Herdr-nya ketutup." + (at == 0 ? "" : " Yang tampil di bawah ini keadaan " + when(at) + ", bisa jadi udah berubah.") + " Kalau udah nyala lagi, tulisan ini hilang sendiri.");
+        strip.setAlpha(silent ? 0.35f : 1);
+        boolean fresh = Store.newer(store.newest(), version());
+        newHint.setVisibility(fresh ? View.VISIBLE : View.GONE);
+        if (fresh) newHint.setText("Pixel HQ " + store.newest() + " udah ada. Ketuk buat mengunduh");
         notifHint.setVisibility(getSystemService(NotificationManager.class).areNotificationsEnabled() ? View.GONE : View.VISIBLE);
         powerHint.setVisibility(getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()) ? View.GONE : View.VISIBLE);
         lockHint.setVisibility(keyguard().isDeviceSecure() ? View.GONE : View.VISIBLE);
@@ -580,9 +609,10 @@ public final class Main extends Ui {
         if (g != null) v.addView(gap(text("± " + g.optInt(0) + " file   +" + g.optInt(1) + "   −" + g.optInt(2), 14, GREEN), 6));
         if (b != null) v.addView(gap(text(b.optString(0) + (b.optString(1).isEmpty() ? "" : (b.optInt(2) == 1 ? "  udah digabung ke  " : "  →  ") + b.optString(1)), 13, LILAC), 4));
         actions(v, c, false);
+        if (d.optInt("y") == 1) v.addView(gap(button("LIHAT PERUBAHAN KODE ›", GREEN, x -> openDiff(openId)), 8));
         String pr = d.optString("w");
         if (pr.startsWith("https://")) v.addView(gap(button("BUKA PR", LILAC, x -> {
-            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(pr))); } catch (ActivityNotFoundException e) { toast("Gak ada browser di HP ini", true); }
+            browse(pr);
         }), 8));
         section(v, "MASALAH", RED, d.optString("e"));
         section(v, "HASIL", GREEN, d.optString("r"));
@@ -590,6 +620,103 @@ public final class Main extends Ui {
         if (u != null) section(v, "DAMPAK: " + u.optInt(0) + " yang diubah dipakai di " + u.optInt(1) + " tempat lain", TEAL, d.optString("n"));
         section(v, "TASK", BLUE, d.optString("x"));
         setContentView(scroll(v));
+    }
+
+    private void browse(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (ActivityNotFoundException e) { toast("Gak ada browser di HP ini", true); }
+    }
+
+    // ---- versi baru
+
+    private String version() {
+        try { return String.valueOf(getPackageManager().getPackageInfo(getPackageName(), 0).versionName); } catch (PackageManager.NameNotFoundException e) { return ""; }
+    }
+    /** Dua kali sehari paling sering. Tombolnya cuma membuka unduhan; Android sendiri yang memeriksa tanda tangan APK-nya. */
+    private void checkVersion() {
+        if (System.currentTimeMillis() - store.newestAt() < VERSION_MS) return;
+        store.newest(store.newest());
+        new Thread(() -> {
+            try {
+                String v = new JSONObject(Relay.get(RAW + "mods/company-agents/version.json")).optString("version");
+                Sync.MAIN.post(() -> { store.newest(v); if (!isDestroyed()) update(); });
+            } catch (IOException | JSONException e) { /* dicoba lagi nanti */ }
+        }).start();
+    }
+
+    // ---- perubahan kode satu task
+
+    private void openDiff(String id) {
+        diffId = id;
+        diffFile = null;
+        diffList = null;
+        page = DIFF;
+        route();
+        askDiff(null, 0);
+    }
+    private void askDiff(String file, int from) {
+        String id = diffId;
+        Sync.send(getApplicationContext(), Sync.command("diff", "i", id, "x", file, "n", from), (ok, m) -> {
+            if (page != DIFF || !id.equals(diffId) || (file == null ? diffFile != null : !file.equals(diffFile))) return;
+            if (!ok) { toast(m, true); if (file == null) openDetail(id); else if (from == 0) onBackPressed(); else drawDiff(); return; }
+            JSONObject d = Sync.reply;
+            if (file == null) diffList = d;
+            else {
+                if (from == 0) diffText.setLength(0); else diffText.append('\n');
+                diffText.append(d.optString("t"));
+                diffNext = d.optInt("n");
+            }
+            drawDiff();
+        });
+    }
+    private void drawDiff() {
+        if (locked()) return;
+        LinearLayout v = column();
+        v.setPadding(dp(14), dp(10), dp(14), dp(24));
+        v.addView(button(diffFile == null ? "‹ KARTU" : "‹ DAFTAR FILE", DIM, x -> onBackPressed()), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        v.addView(gap(heading("PERUBAHAN KODE", 18, GREEN), 12));
+        if (diffFile == null) {
+            JSONArray l = diffList == null ? null : diffList.optJSONArray("l");
+            if (l == null) v.addView(gap(text("Membaca perubahannya di komputer…", 14, DIM), 12));
+            else if (l.length() == 0) v.addView(gap(text("Gak ada file yang berubah.", 14, DIM), 12));
+            for (int i = 0; l != null && i < l.length(); i++) {
+                JSONArray f = l.optJSONArray(i);
+                String path = f.optString(0);
+                LinearLayout one = column();
+                one.setPadding(dp(12), dp(10), dp(12), dp(10));
+                one.setBackground(box(CARD, CARD));
+                one.addView(text(path, 14, TEXT));
+                one.addView(text(f.optInt(3) == 1 ? "baru, belum di-commit" : "+" + f.optInt(1) + "   −" + f.optInt(2), 12, f.optInt(3) == 1 ? SKY : GREEN));
+                one.setClickable(true);
+                one.setFocusable(true);
+                one.setOnClickListener(x -> { diffFile = path; diffText.setLength(0); diffNext = 0; drawDiff(); askDiff(path, 0); });
+                v.addView(gap(one, 8));
+            }
+            if (diffList != null && diffList.optInt("m") > 0) v.addView(gap(text("dan " + diffList.optInt("m") + " file lagi, lihat di komputer", 13, DIM), 10));
+        } else {
+            v.addView(gap(text(diffFile, 13, DIM), 4));
+            SpannableStringBuilder s = new SpannableStringBuilder(diffText.length() == 0 ? "Membaca…" : diffText);
+            for (int a = 0, b; a < diffText.length(); a = b + 1) {
+                b = diffText.indexOf("\n", a);
+                if (b < 0) b = diffText.length();
+                char c = b > a ? diffText.charAt(a) : ' ';
+                if (c == '+' || c == '-' || c == '@') s.setSpan(new ForegroundColorSpan(c == '+' ? GREEN : c == '-' ? RED : SKY), a, b, 0);
+            }
+            TextView t = text("", 12, TEXT);
+            t.setText(s);
+            t.setTypeface(Typeface.MONOSPACE);
+            t.setTextIsSelectable(true);
+            t.setPadding(dp(10), dp(8), dp(10), dp(8));
+            t.setBackground(box(CARD, CARD));
+            v.addView(gap(t, 10));
+            int from = diffNext;
+            if (from > 0) v.addView(gap(button("LANJUT ↓", BLUE, x -> { x.setEnabled(false); askDiff(diffFile, from); }), 8));
+        }
+        ScrollView at = scroll(v);
+        int y = diffFile != null && diffText.length() > 0 && diffShown != null && diffFile.equals(diffAt) ? diffShown.getScrollY() : 0;
+        diffAt = diffText.length() > 0 ? diffFile : null;
+        diffShown = at;
+        setContentView(at);
+        if (y > 0) at.post(() -> at.scrollTo(0, y)); // potongan berikutnya nyambung di bawah yang lagi dibaca
     }
 
     private void section(LinearLayout v, String name, int color, String body) {
@@ -688,6 +815,8 @@ public final class Main extends Ui {
             v.addView(gap(say, 10));
             v.addView(gap(button("KIRIM", GREEN, x -> { if (!staffDraft.trim().isEmpty()) guard(() -> staffSend(x, Sync.command("pesan", "i", staffAt, "k", k, "x", staffDraft.trim()))); }), 8));
         }
+        if ("working".equals(s) && store.board().optInt("x") >= 34) v.addView(gap(button("HENTIKAN", PEACH, x -> confirm("Hentikan " + d.optString("n") + "? Kerjanya berhenti di tengah jalan, tapi sesinya tetap ada dan bisa disuruh lagi.", "Hentikan",
+            () -> staffSend(x, Sync.command("henti", "i", staffAt)))), 10));
         v.addView(gap(button("BACA LAGI", DIM, x -> { toast("Membaca lagi…", false); askStaff(); }), 18));
         setContentView(scroll(v));
     }

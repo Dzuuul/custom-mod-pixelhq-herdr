@@ -52,7 +52,7 @@ public final class Tes {
         HttpServer s = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         s.setExecutor(Executors.newCachedThreadPool(r -> { Thread t = new Thread(r); t.setDaemon(true); return t; }));
         s.createContext("/", x -> {
-            if (x.getRequestMethod().equals("POST")) { posts.add(x.getRequestURI() + " " + new String(x.getRequestBody().readAllBytes(), "UTF-8")); x.sendResponseHeaders(code[0], -1); x.close(); return; }
+            if (x.getRequestMethod().equals("POST")) { posts.add(x.getRequestURI() + " " + new String(x.getRequestBody().readAllBytes(), "UTF-8")); byte[] b = "{\"id\":\"a\",\"time\":1798180092,\"expires\":1798223292}".getBytes("UTF-8"); x.sendResponseHeaders(code[0], b.length); x.getResponseBody().write(b); x.close(); return; }
             if (x.getRequestMethod().equals("PUT")) {
                 posts.add(x.getRequestURI() + " " + x.getRequestHeaders().getFirst("Filename") + " " + new String(x.getRequestBody().readAllBytes(), "UTF-8"));
                 byte[] b = "{\"id\":\"q\",\"attachment\":{\"name\":\"f.txt\",\"url\":\"https://ntfy.sh/file/V2hiM30CmdFX.txt\"}}".getBytes("UTF-8");
@@ -67,7 +67,7 @@ public final class Tes {
         });
         s.start();
         String url = "http://127.0.0.1:" + s.getAddress().getPort();
-        Relay.post(url, "t1", "isi");
+        ok(Relay.post(url, "t1", "isi") == 1798180092L, "jam server dari jawaban kirim");
         ok(posts.get(0).equals("/t1 isi"), "kirim: " + posts);
         code[0] = 429;
         String why = ""; try { Relay.post(url, "t1", "isi"); } catch (IOException e) { why = e.getMessage(); }
@@ -77,8 +77,9 @@ public final class Tes {
         new Relay().listen(url, "t2", "m7", l -> { lines.add(l); at[0] = (System.nanoTime() - t0) / 1e9; });
         ok(lines.size() == 2 && lines.get(1).contains("é") && posts.get(2).equals("/t2/json?since=m7"), "dengarkan: " + lines + posts);
         ok(at[0] < 1.2, "baris langsung sampai, gak nunggu sambungannya selesai: " + at[0]);
+        ok(Relay.get(url + "/v.json").startsWith("{\"event\":\"open\"}"), "ambil berkas kecil");
         code[0] = 200;
-        ok(Relay.file(url, "t3", "isi").equals("V2hiM30CmdFX") && posts.get(3).equals("/t3 f.txt isi"), "titip berkas: " + posts);
+        ok(Relay.file(url, "t3", "isi").equals("V2hiM30CmdFX") && posts.get(4).equals("/t3 f.txt isi"), "titip berkas: " + posts);
         code[0] = 413; why = ""; try { Relay.file(url, "t3", "isi"); } catch (IOException e) { why = e.getMessage(); }
         ok(why.contains("gak menerima foto"), "server tanpa berkas dilaporkan");
         System.out.println(passed + " lolos, " + failed + " gagal");

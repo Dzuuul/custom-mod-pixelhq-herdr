@@ -58,6 +58,31 @@ export async function gitDiff(g, on) {
   return { files: n(/(\d+) files? changed/), add: n(/(\d+) insertions?/), del: n(/(\d+) deletions?/), fresh };
 }
 
+// Nama file per baris dari git. Yang berisi kutip atau garis miring terbalik ditulis git di dalam kutip.
+const nameOf = (s) => { if (!s.startsWith('"')) return s; try { return JSON.parse(s); } catch { return null; } };
+const PLAIN = ["-c", "core.quotePath=false"];
+// Isi diff yang sama, dibaca dari HP: daftar filenya, lalu diff satu file. null = repo-nya gak kebaca.
+export async function diffFiles(g, on) {
+  if (!g?.top || !g.base) return null;
+  const s = await git(g.top, [...PLAIN, "diff", "--no-ext-diff", "--no-renames", "--numstat", g.base, ...(g.tip ? [g.tip] : [])], on);
+  if (s == null) return null;
+  const list = s.split(/\r?\n/).map((l) => /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(l)).filter(Boolean).map(([, add, del, path]) => ({ path: nameOf(path), add: Number(add) || 0, del: Number(del) || 0 })).filter((x) => x.path);
+  const loose = g.tip ? [] : String(await git(g.top, [...PLAIN, "ls-files", "--others", "--exclude-standard"], on) ?? "").split(/\r?\n/).filter(Boolean).map(nameOf).filter(Boolean);
+  // belum masuk git: yang udah ada sebelum task-nya dikirim cuma ketahuan jumlahnya
+  if (loose.length > (g.untracked ?? 0)) for (const path of loose) list.push({ path, fresh: true });
+  return list;
+}
+// path harus salah satu dari diffFiles, jadi yang kebaca cuma file yang berubah.
+export async function diffOf(g, path, on) {
+  const f = (await diffFiles(g, on))?.find((x) => x.path === path);
+  if (!f) return null;
+  const how = ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
+  const r = f.fresh ? await runGit(g.top, [...how, "--no-index", "--", "/dev/null", path], on) : await runGit(g.top, [...how, g.base, ...(g.tip ? [g.tip] : []), "--", path], on);
+  if (r.code !== 0 && !(f.fresh && r.code === 1)) return null; // --no-index: 1 = ada bedanya
+  const l = r.stdout.split(/\r?\n/), at = l.findIndex((x) => x.startsWith("@@"));
+  return (at >= 0 ? l.slice(at) : l.filter((x) => x && !/^(diff|index|---|\+\+\+) /.test(x))).join("\n").trimEnd();
+}
+
 // GABUNG: hasil worktree task masuk ke branch asalnya di repo utama. Repo utama cuma disentuh kalau pasti gak bentrok:
 // digabung percobaan dulu di worktree (lalu dibatalin). Yang dikembalikan salah satu dari:
 //   { ok, repo, into, before, after }   kegabung (before = after: memang gak ada perubahan)

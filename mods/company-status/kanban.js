@@ -15,15 +15,16 @@
 // Versi 3.0: aplikasi HP (hp.js), PECAH satu tujuan jadi beberapa task (kanban-plan.js), SISA KUOTA, BUAT PR dan BUANG
 // worktree (kanban-git.js), level staf dan piala (level.js), dan worktree di WSL dari Herdr Windows.
 // Versi 3.2: kanban di aplikasi HP (tambah task, KERJAKAN, HAPUS, ULANGI, GABUNG, BUAT PR, detail kartu, kuota, staf).
+// Versi 3.4: hentikan agent mana pun dan lihat perubahan kode dari HP.
 // Versi 3.3: jawab agent mana pun dari HP (hp-staf.js), kabar kuota, rekap harian, template, dan foto dari HP.
 import { agents, terminals, spaces, panes, shared, setShared, hc, run, exec, window, home, appHome, readTextFile, writeTextFile, notify, knownAgents } from "herdr";
 import * as fs from "fs/promises";
 import { readState } from "./state.js";
-import { opts, makeWorktree, gitStart, gitDiff, mergeWorktree, dropWorktree, discardWorktree, firstRepo, openPr, prState } from "./kanban-git.js";
+import { opts, makeWorktree, gitStart, gitDiff, diffFiles, diffOf, mergeWorktree, dropWorktree, discardWorktree, firstRepo, openPr, prState } from "./kanban-git.js";
 import { reviewCommand, parseReview, reviewFixPrompt, REVIEW_FIXES } from "./kanban-review.js";
 import { planCommand, parsePlan } from "./kanban-plan.js";
 import { mapCommand, parseMap, impactCommand, parseImpact, mapHint } from "./kanban-map.js";
-import { HpLink, newCode, parseCode, snapshot, detailOf, actionsOf, stampOf, spaceNamed, spaceNames, usageOf, crewOf, cut, leafOf, templateOf, FRESH, FRESH_MS, STAFF_MS } from "./hp.js";
+import { HpLink, newCode, parseCode, snapshot, detailOf, actionsOf, stampOf, spaceNamed, spaceNames, usageOf, crewOf, cut, leafOf, templateOf, filesOf, pieceOf, FRESH, FRESH_MS, STAFF_MS } from "./hp.js";
 import { staffView, askText, picked, quotaNews, recapOf, dayOf, usageThresholds, RECAP_HOUR } from "./hp-staf.js";
 import { addScore, levelsOf } from "./level.js";
 
@@ -560,7 +561,7 @@ export class KanbanEngine {
     for (const k of this.loud) if (!tasks.some((t) => t.asking && `${t.id}:${t.resultAt ?? 0}` === k)) this.loud.delete(k);
     const news = this.news.slice(0, 5), acks = this.acks.slice(0, 10);
     const use = usageOf(await this.state(USAGE, 20000), now), z = spaceNames(sps), y = (await this.templates(now)).map((x) => cut(x.name, 40)), g = await this.otherAgents(now);
-    const snap = snapshot(tasks, { now, loud: this.loud, folderOf: folderAt, extra: { x: 33, z, f: crew, ...(y.length ? { y } : {}), ...(g.length ? { g } : {}), ...(use ? { u: use } : {}), ...(news.length ? { n: news } : {}), ...(acks.length ? { r: acks } : {}) } });
+    const snap = snapshot(tasks, { now, loud: this.loud, folderOf: folderAt, extra: { x: 34, z, f: crew, ...(y.length ? { y } : {}), ...(g.length ? { g } : {}), ...(use ? { u: use } : {}), ...(news.length ? { n: news } : {}), ...(acks.length ? { r: acks } : {}) } });
     const sig = JSON.stringify([snap.b.map(({ d, ...c }) => c), z, y, g]), crewSig = JSON.stringify(crew.map((x) => x.slice(0, 6))), dirSig = JSON.stringify([crew.map((x) => x[6]), snap.b.map((c) => c.d)]), rung = new Set(snap.b.filter((c) => c.l).map((c) => `${c.i}:${c.k}`)), ring = [...rung].some((k) => !this.rung.has(k));
     const urgent = news.length > 0 || acks.length > 0 || this.hpForce || ring;
     // Selama aplikasinya kebuka (HP-nya lapor tiap 4 menit), kartu dan staf yang berubah langsung dikirim. ntfy.sh membatasi 250
@@ -857,18 +858,33 @@ export class KanbanEngine {
           this.hp.publish(templateOf(tp, c.id, now), now).then(() => this.hpStatus(), () => {});
           continue;
         }
-        if (c.c === "staf" || c.c === "pesan" || c.c === "pilih") {
+        if (c.c === "staf" || c.c === "pesan" || c.c === "pilih" || c.c === "henti") {
           const w = ag.find((x) => x.address === c.i), m = machineOf({}, c.i);
           if (!w) { ack("Stafnya udah gak ada"); continue; }
           if (c.c === "staf") { this.staff(w, m, now).then((v) => this.hp.publish({ ...v, id: c.id }, now)).then(() => this.hpStatus(), () => {}); continue; }
           if ((d.imported ?? []).includes(c.id)) continue; // dikirim ulang: udah dikerjakan
           if (Math.abs(now - c.a) > STAFF_MS) { ack("Perintahnya telat lebih dari 10 menit (atau jam HP dan komputer beda), gak dijalankan"); continue; }
           d.imported = [...(d.imported ?? []), c.id].slice(-MAX_IMPORTED); changed = true;
-          await this.answerStaff(c, w, m, now, ack);
+          if (c.c !== "henti") { await this.answerStaff(c, w, m, now, ack); continue; }
+          if (w.status !== "working") { ack(`${staffName(w)} udah gak kerja`); continue; }
+          // kerjanya buat kartu kanban: sama dengan STOP di kartunya
+          const mine = d.tasks.find((x) => x.agent === c.i && x.column === "doing" && x.sentAt && !x.failed);
+          if (mine) { mine.stopWanted = true; ack(`Dihentikan, kartunya juga: ${mine.title.slice(0, 60)}`, true); continue; }
+          const r = await hc(["interrupt", c.i, "--timeout", "4"]).catch(() => null), seen = this.since.get(c.i);
+          if (r?.code !== 0) { ack(`Tombol stop-nya udah ditekan, tapi ${staffName(w)} belum kelihatan berhenti`); continue; }
+          if (seen) seen.mine = true; // kamu yang menghentikan: gak usah dikabari "selesai"
+          ack(`${staffName(w)} dihentikan`, true);
           continue;
         }
         if (!t) { ack("Task-nya udah dihapus"); continue; }
         if (c.c === "lihat") { this.hp.publish(detailOf(t, c.id, now), now).then(() => this.hpStatus(), () => {}); continue; }
+        if (c.c === "diff") {
+          if (!t.git?.base) { ack("Perubahannya gak kecatat: folder kerjanya bukan repo git"); continue; }
+          const on = machineOf(t), lost = () => ack("Perubahannya gak kebaca lagi di komputer");
+          (c.x ? diffOf(t.git, c.x, on).then((s) => (s == null ? null : pieceOf(t.id, c.x, s, c.n, c.id, now))) : diffFiles(t.git, on).then((l) => l && filesOf(t.id, l, c.id, now)))
+            .then((v) => (v ? this.hp.publish(v, now).then(() => this.hpStatus()) : lost()), lost);
+          continue;
+        }
         if (FRESH.includes(c.c)) {
           if (!actionsOf(t).includes(c.c) || stampOf(t) !== c.k) { ack("Kartunya udah berubah, cek lagi"); continue; }
           d.imported = [...(d.imported ?? []), c.id].slice(-MAX_IMPORTED); changed = true;

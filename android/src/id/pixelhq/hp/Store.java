@@ -37,6 +37,18 @@ final class Store {
     Set<String> rung() { return new HashSet<>(p.getStringSet("rung", new HashSet<>())); }
     void rung(Set<String> s) { p.edit().putStringSet("rung", s).apply(); }
 
+    /** Versi terbaru di GitHub dan kapan terakhir ditanyakan (lihat Main.checkVersion). */
+    String newest() { return p.getString("newest", ""); }
+    long newestAt() { return p.getLong("newestAt", 0); }
+    void newest(String v) { p.edit().putString("newest", v).putLong("newestAt", System.currentTimeMillis()).apply(); }
+    /** Versi a lebih baru dari b? Yang bukan versi (kosong, rusak) = tidak. */
+    static boolean newer(String a, String b) {
+        if (!a.matches("\\d{1,4}(\\.\\d{1,4}){2}") || !b.matches("\\d{1,4}(\\.\\d{1,4}){2}")) return false;
+        String[] x = a.split("\\."), y = b.split("\\.");
+        for (int i = 0; i < 3; i++) if (!x[i].equals(y[i])) return Integer.parseInt(x[i]) > Integer.parseInt(y[i]);
+        return false;
+    }
+
     static JSONArray cards(JSONObject board) { JSONArray a = board.optJSONArray("b"); return a == null ? new JSONArray() : a; }
     /** Isi kartu yang terlihat. "l" (boleh bunyi) berubah sendiri, jadi gak ikut dibandingkan. */
     static String look(JSONObject card) { return card.toString().replace(",\"l\":1", ""); }
