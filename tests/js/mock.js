@@ -85,7 +85,9 @@ globalThis.Buffer ??= { from: (x, enc) => wrap(typeof x !== "string" ? x : enc =
 export const randomBytes = (n) => wrap(Array.from({ length: n }, () => Math.floor(Math.random() * 256)));
 M.ntfy = []; M.fetches = []; M.fetchStatus = 200; M.sockets = [];
 export const ntfyPost = (topic, message) => { const m = { id: `m${M.ntfy.length + 1}`, event: "message", topic, message }; M.ntfy.push(m); for (const s of M.sockets) if (s.topic === topic) s.push(m); return m; };
+M.web = {}; // isi berkas buat fetch() biasa (GET): alamat -> teks
 globalThis.fetch = async (url, o) => {
+  if (!o) { const has = url in M.web; return { status: has ? 200 : 404, ok: has, text: async () => M.web[url] }; }
   M.fetches.push([url, o]);
   if (M.fetchStatus === 200) ntfyPost(url.split("/").pop(), o.body);
   return { status: M.fetchStatus, ok: M.fetchStatus === 200, text: async () => "" };

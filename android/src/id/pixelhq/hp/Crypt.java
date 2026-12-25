@@ -18,7 +18,7 @@ final class Crypt {
     final String topic;
     private final byte[] enc, mac;
 
-    /** dir: "pc" (dari komputer ke HP) atau "hp" (dari HP ke komputer). */
+    /** dir: "pc" (dari komputer ke HP), "hp" (dari HP ke komputer), atau "foto" (lampiran dari HP). */
     Crypt(byte[] master, String dir) {
         StringBuilder hex = new StringBuilder("phq");
         byte[] t = hmac(master, utf8("topik " + dir));
@@ -78,8 +78,28 @@ final class Crypt {
         return seal(text, nonce);
     }
 
-    String seal(String text, byte[] nonce) {
-        byte[] body = xor(nonce, utf8(text)), tag = hmac(mac, nonce, body), out = Arrays.copyOf(nonce, 32 + body.length);
+    /** Berkas: dipotong per 3000 byte, tiap potongan disegel sendiri dengan nomor urut di ujung nonce. Hasilnya {awal nonce (hex), segel per baris}. */
+    String[] sealFile(byte[] data) {
+        byte[] nonce = new byte[16];
+        new SecureRandom().nextBytes(nonce);
+        return sealFile(data, nonce);
+    }
+    String[] sealFile(byte[] data, byte[] nonce) {
+        StringBuilder head = new StringBuilder(), lines = new StringBuilder();
+        for (int i = 0; i < 12; i++) head.append(String.format(Locale.ROOT, "%02x", nonce[i] & 0xff));
+        for (int at = 0, i = 0; at < data.length; at += 3000, i++) {
+            nonce[12] = nonce[13] = 0;
+            nonce[14] = (byte) (i >>> 8);
+            nonce[15] = (byte) i;
+            if (i > 0) lines.append('\n');
+            lines.append(seal(Arrays.copyOfRange(data, at, Math.min(data.length, at + 3000)), nonce));
+        }
+        return new String[] {head.toString(), lines.toString()};
+    }
+
+    String seal(String text, byte[] nonce) { return seal(utf8(text), nonce); }
+    private String seal(byte[] data, byte[] nonce) {
+        byte[] body = xor(nonce, data), tag = hmac(mac, nonce, body), out = Arrays.copyOf(nonce, 32 + body.length);
         System.arraycopy(body, 0, out, 16, body.length);
         System.arraycopy(tag, 0, out, 16 + body.length, 16);
         return Base64.getEncoder().encodeToString(out);

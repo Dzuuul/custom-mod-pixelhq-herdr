@@ -38,12 +38,26 @@ public final class Tes {
         ok(wrong == 0, "salah ketik satu huruf ketahuan di semua posisi: " + wrong);
         ok(Crypt.server(a[0]).equals("https://ntfy.sh") && Crypt.server(a[0] + "@https://n.x:8").equals("https://n.x:8") && Crypt.server(a[0] + "@file:///x") == null, "server");
 
+        // foto: potongannya terikat urutan, dan tiap potongan muat di pembaca hp.js (8192 huruf)
+        byte[] jpg = new byte[7000];
+        for (int i = 0; i < jpg.length; i++) jpg[i] = (byte) (i * 7);
+        String[] f = new Crypt(m, "foto").sealFile(jpg, new byte[16]), part = f[1].split("\n");
+        ok(f[0].equals("0".repeat(24)) && part.length == 3 && part[0].length() < 8192 && !part[0].equals(part[1]), "foto dipotong tiga");
+        byte[] third = java.util.Base64.getDecoder().decode(part[2]);
+        ok(third[15] == 2 && third.length == 1032 && new Crypt(m, "foto").sealFile(jpg)[1].length() == f[1].length(), "nomor potongan di ujung nonce");
+        ok(a.length < 5 || part[2].equals(a[4]), "potongan foto sama persis dengan JS");
+
         List<String> posts = new ArrayList<>(), lines = new ArrayList<>();
         int[] code = {200};
         HttpServer s = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         s.setExecutor(Executors.newCachedThreadPool(r -> { Thread t = new Thread(r); t.setDaemon(true); return t; }));
         s.createContext("/", x -> {
             if (x.getRequestMethod().equals("POST")) { posts.add(x.getRequestURI() + " " + new String(x.getRequestBody().readAllBytes(), "UTF-8")); x.sendResponseHeaders(code[0], -1); x.close(); return; }
+            if (x.getRequestMethod().equals("PUT")) {
+                posts.add(x.getRequestURI() + " " + x.getRequestHeaders().getFirst("Filename") + " " + new String(x.getRequestBody().readAllBytes(), "UTF-8"));
+                byte[] b = "{\"id\":\"q\",\"attachment\":{\"name\":\"f.txt\",\"url\":\"https://ntfy.sh/file/V2hiM30CmdFX.txt\"}}".getBytes("UTF-8");
+                x.sendResponseHeaders(code[0], b.length); x.getResponseBody().write(b); x.close(); return;
+            }
             posts.add(x.getRequestURI().toString());
             x.sendResponseHeaders(200, 0);
             OutputStream o = x.getResponseBody();
@@ -63,6 +77,10 @@ public final class Tes {
         new Relay().listen(url, "t2", "m7", l -> { lines.add(l); at[0] = (System.nanoTime() - t0) / 1e9; });
         ok(lines.size() == 2 && lines.get(1).contains("é") && posts.get(2).equals("/t2/json?since=m7"), "dengarkan: " + lines + posts);
         ok(at[0] < 1.2, "baris langsung sampai, gak nunggu sambungannya selesai: " + at[0]);
+        code[0] = 200;
+        ok(Relay.file(url, "t3", "isi").equals("V2hiM30CmdFX") && posts.get(3).equals("/t3 f.txt isi"), "titip berkas: " + posts);
+        code[0] = 413; why = ""; try { Relay.file(url, "t3", "isi"); } catch (IOException e) { why = e.getMessage(); }
+        ok(why.contains("gak menerima foto"), "server tanpa berkas dilaporkan");
         System.out.println(passed + " lolos, " + failed + " gagal");
         System.exit(failed == 0 ? 0 : 1);
     }

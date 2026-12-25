@@ -17,7 +17,7 @@ import { WebSocket } from "websocket";
 
 export const HP_SERVER = "https://ntfy.sh";
 const MAX_BODY = 4096;                 // batas satu pesan ntfy
-const MAX_PLAIN = Math.floor(MAX_BODY / 4) * 3 - 32; // setelah base64, nonce, dan tanda
+export const MAX_PLAIN = Math.floor(MAX_BODY / 4) * 3 - 32; // setelah base64, nonce, dan tanda
 const SILENT_MS = 150000;              // ntfy.sh cuma kirim ping (gak kelihatan dari sini), jadi yang diam selama ini disambung ulang
 const OPEN_MS = 30000;                 // nyambung lebih lama dari ini = gagal
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // base32 Crockford: tanpa I, L, O, U
@@ -106,7 +106,7 @@ export function parseCode(text) {
   return { master, server: server ?? HP_SERVER };
 }
 
-// Kunci dan topik satu arah. dir: "pc" (dari komputer ke HP) atau "hp" (dari HP ke komputer).
+// Kunci dan topik satu arah. dir: "pc" (dari komputer ke HP), "hp" (dari HP ke komputer), atau "foto" (lampiran dari HP).
 export function channel(master, dir) {
   return { topic: `phq${hex(hmac(master, utf8(`topik ${dir}`))).slice(0, 32)}`, enc: hmac(master, utf8(`isi ${dir}`)), mac: hmac(master, utf8(`tanda ${dir}`)) };
 }
@@ -119,26 +119,34 @@ function xor(key, nonce, data) {
   }
   return out;
 }
+// Sidik pendek dari teks, tanpa memedulikan spasi dan pemotongan baris (lebar panel bisa berubah)
+export const digest = (s) => hex(sha256(utf8(String(s ?? "").replace(/\s+/g, "").slice(-8000)))).slice(0, 16);
 export function seal(ch, text, nonce = randomBytes(16)) {
   const body = xor(ch.enc, nonce, utf8(text));
   return base64(join(nonce, body, hmac(ch.mac, nonce, body).slice(0, 16)));
 }
 // Isi pesan, atau null kalau bukan dari pemegang kode yang sama (atau rusak di jalan).
 export function open(ch, b64) {
+  const b = openBytes(ch, b64);
+  return b && decodeURIComponent(hex(b).replace(/../g, "%$&"));
+}
+// Sama, tapi isinya byte. expect: nonce yang diharapkan (potongan foto harus urut dan lengkap).
+function openBytes(ch, b64, expect = null) {
   const s = String(b64 ?? "").trim();
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(s) || s.length > 8192) return null;
   let all;
   try { all = Buffer.from(s, "base64"); } catch { return null; } // Herdr 0.1.21 melempar error kalau base64-nya gak pas
   if (all.length < 32) return null;
   const nonce = all.slice(0, 16), body = all.slice(16, all.length - 16), tag = all.slice(all.length - 16), want = hmac(ch.mac, nonce, body);
-  let bad = 0;
+  let bad = expect && nonce.some((x, i) => x !== expect[i]) ? 1 : 0;
   for (let i = 0; i < 16; i++) bad |= tag[i] ^ want[i];
-  return bad ? null : decodeURIComponent(hex(xor(ch.enc, nonce, body)).replace(/../g, "%$&"));
+  return bad ? null : xor(ch.enc, nonce, body);
 }
 
 // ---- Papan buat HP: cuma yang perlu dilihat, dipangkas sampai muat di satu pesan ntfy.
-const cut = (s, n) => { const c = [...String(s ?? "").trim()]; return c.length > n ? `${c.slice(0, n - 1).join("")}…` : c.join(""); };
-const tail = (s, n) => { const c = [...String(s ?? "").trim()]; return c.length > n ? `…${c.slice(-(n - 1)).join("")}` : c.join(""); };
+export const sizeOf = (o) => utf8(JSON.stringify(o)).length;
+export const cut = (s, n) => { const c = [...String(s ?? "").trim()]; return c.length > n ? `${c.slice(0, n - 1).join("")}…` : c.join(""); };
+export const tail = (s, n) => { const c = [...String(s ?? "").trim()]; return c.length > n ? `…${c.slice(-(n - 1)).join("")}` : c.join(""); };
 export function stateOf(t) {
   if (t.column === "todo") return "antre";
   if (t.column === "done") return "kelar";
@@ -220,7 +228,7 @@ export function snapshot(tasks, { now, loud = new Set(), extra = {}, max = MAX_P
 }
 
 // Space, kuota, dan staf buat layar HP. Nama space dipakai lagi waktu HP bikin task (spaceNamed).
-const SPACE_LEN = 40;
+const SPACE_LEN = 40; // nama template juga
 export const spaceNamed = (sps, name) => sps.find((s) => cut(s.name, SPACE_LEN) === name) ?? null;
 export const spaceNames = (sps) => [...new Set(sps.map((s) => cut(s.name, SPACE_LEN)).filter(Boolean))].slice(0, 12);
 export function usageOf(u, now) {
@@ -229,24 +237,46 @@ export function usageOf(u, now) {
   return s || w ? [s, w] : null;
 }
 const BUSY = { blocked: 0, working: 1, done: 2 };
-// staff: [{ name, program, status, since (ms) }] -> [nama, program, keadaan, sejak (detik)], yang sibuk duluan
+// staff: [{ name, program, status, since (ms), addr, space }] -> [nama, program, keadaan, sejak (detik), alamat, space], yang sibuk duluan
 export const crewOf = (staff) => [...staff].sort((a, b) => (BUSY[a.status] ?? 3) - (BUSY[b.status] ?? 3)).slice(0, 8)
-  .map((a) => [cut(a.name, 20), cut(a.program, 16).toLowerCase(), a.status, Math.floor(a.since / 1000)]);
+  .map((a) => [cut(a.name, 20), cut(a.program, 16).toLowerCase(), a.status, Math.floor(a.since / 1000), a.addr, cut(a.space, SPACE_LEN)]);
+// Template kanban buat form task baru di HP, dikirim kalau dipilih. Detail yang gak muat gak dikirim (l), komputer memakai yang aslinya.
+export function templateOf(tp, reply, now) {
+  const f = tp.f, d = { n: cut(tp.name, SPACE_LEN), x: cut(f.title, 200), p: cut(f.spaceName, SPACE_LEN), m: typeof f.model === "string" ? f.model : "", e: typeof f.app === "string" ? f.app : "", f: (f.review ? "r" : "") + (f.worktree ? "w" : "") };
+  const out = { v: 3, at: now, id: reply, d }, detail = typeof f.detail === "string" ? f.detail : "";
+  d.d = detail;
+  if (sizeOf(out) > MAX_PLAIN) { delete d.d; d.l = 1; }
+  return out;
+}
 
 // Perintah yang menyalakan agent, menghapus, atau mengubah repo: cuma berlaku sekali (id-nya diingat) dan selama FRESH_MS.
 export const FRESH = ["baru", "kerjakan", "hapus", "ulang", "gabung", "pr"];
 export const FRESH_MS = 86400000;
+// Perintah ke terminal staf: juga cuma sekali, dan cuma selama ini (izin yang telat bisa kena dialog lain yang isinya sama).
+export const STAFF_MS = 600000;
+const PHOTOS = 3, PIECE = 3000, MAX_PIECES = 400; // foto: paling banyak 3, dipotong per 3000 byte (Crypt.java)
+const photosOf = (l) => (Array.isArray(l) ? l.slice(0, PHOTOS) : []).filter((g) => Array.isArray(g) && /^\w{6,40}$/.test(g[0]) && /^[0-9a-f]{24}$/.test(g[1])
+  && [g[2], g[3], g[4]].every((n) => Number.isInteger(n) && n > 0 && n < 20000) && g[2] <= MAX_PIECES).map((g) => g.slice(0, 5));
 // Perintah dari HP yang bentuknya benar, atau null. Dicek lagi terhadap isi papan di kanban.js.
 export function parseCommand(text) {
   let x; try { x = JSON.parse(text); } catch { return null; }
   if (!x || x.v !== 1 || typeof x.id !== "string" || !/^[\w-]{1,40}$/.test(x.id)) return null;
-  if (x.c === "sync") return { id: x.id, c: "sync", w: x.w === 1 };
+  if (x.c === "sync") return { id: x.id, c: "sync", w: x.w === 1, q: x.q === 1 };
   const clean = (s, n) => (typeof s === "string" ? s.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, "").trim().slice(0, n) : "");
   if (FRESH.includes(x.c) && typeof x.a !== "number") return null;
   if (x.c === "baru") {
     const title = clean(x.x, 200).replace(/\n+/g, " "), f = typeof x.f === "string" ? x.f : "";
     if (!title || typeof x.p !== "string") return null;
-    return { id: x.id, c: "baru", a: x.a, x: title, d: clean(x.d, 4000), p: x.p, m: typeof x.m === "string" ? x.m : "", run: f.includes("k"), review: f.includes("r"), worktree: f.includes("w") };
+    return { id: x.id, c: "baru", a: x.a, x: title, d: clean(x.d, 4000), p: x.p, m: typeof x.m === "string" ? x.m : "", run: f.includes("k"), review: f.includes("r"), worktree: f.includes("w"),
+      ...(typeof x.y === "string" && x.y ? { y: x.y, l: x.l === 1 } : {}), ...(x.g !== undefined ? { g: photosOf(x.g) } : {}),
+      ...(typeof x.t === "string" && x.t ? { t: x.t } : {}), ...(typeof x.e === "string" && /^[a-z0-9_-]{1,40}$/.test(x.e) ? { e: x.e } : {}) };
+  }
+  if (x.c === "templat" && typeof x.x === "string") return { id: x.id, c: "templat", x: x.x };
+  if (x.c === "staf" && typeof x.i === "string") return { id: x.id, c: "staf", i: x.i };
+  if (x.c === "pesan" || x.c === "pilih") {
+    const say = clean(x.x, 2000);
+    if (typeof x.i !== "string" || !/^[0-9a-f]{16}$/.test(x.k) || typeof x.a !== "number" || (x.c === "pesan" ? !say : !(Number.isInteger(x.n) && x.n > 0 && x.n < 10))) return null;
+    return { id: x.id, c: x.c, i: x.i, k: x.k, a: x.a, x: say, ...(x.c === "pilih" ? { n: x.n } : {}) };
   }
   if (x.c === "lihat" && typeof x.i === "string") return { id: x.id, c: "lihat", i: x.i };
   if (!["jawab", "kelar", "stop", ...FRESH].includes(x.c) || typeof x.i !== "string" || typeof x.k !== "number") return null;
@@ -256,7 +286,8 @@ export function parseCommand(text) {
 }
 
 // ---- Sambungannya. Dipakai mesin kanban: sync() tiap putaran, take() ambil perintah, publish() kirim papan.
-// store: { get(), set(id) } = id pesan ntfy terakhir yang udah diambil, bertahan waktu Herdr ditutup.
+// store: { get(), set(id) } = id pesan ntfy terakhir yang udah diambil, dan count() = pesan yang dikirim hari ini { d, n }.
+// Dua-duanya bertahan waktu Herdr ditutup.
 export class HpLink {
   constructor(store) { this.store = store; this.code = null; this.reset(); }
   reset() { this.gen = (this.gen ?? 0) + 1; const s = this.sock; this.sock = null; this.opening = false; this.inbox = []; this.lastAt = 0; this.retryAt = 0; this.fails = 0; this.blockedUntil = 0; this.err = ""; this.online = false; s?.close?.().catch?.(() => {}); }
@@ -266,7 +297,7 @@ export class HpLink {
     if (code !== this.code) {
       this.reset(); this.code = code;
       const p = code ? parseCode(code) : null;
-      this.cfg = p && { server: p.server, out: channel(p.master, "pc"), in: channel(p.master, "hp") };
+      this.cfg = p && { server: p.server, out: channel(p.master, "pc"), in: channel(p.master, "hp"), photo: channel(p.master, "foto") };
       if (code && !p) this.err = "kodenya gak valid";
     }
     if (!this.cfg) return false;
@@ -305,9 +336,31 @@ export class HpLink {
     if (l.length) this.store.set(l[l.length - 1].topic, l[l.length - 1].mid);
     return l.map((x) => x.cmd).filter(Boolean);
   }
+  sentToday(now) { const x = this.store.count(); return x?.d === Math.floor(now / 86400000) ? x.n : 0; }
+  // Satu foto dari HP: [id berkas ntfy, awal nonce, jumlah potongan, lebar, tinggi] -> byte JPEG-nya. Melempar error kalau gagal.
+  // Tiap potongan disegel sendiri dan dibuka pelan-pelan: Herdr menghentikan perhitungan yang kelamaan, dan jendelanya tersendat.
+  async photo([file, head, count], sleep) {
+    const ch = this.cfg.photo, r = await fetch(`${this.cfg.server}/file/${file}.txt`);
+    if (!r.ok) throw new Error(r.status === 404 ? "udah kedaluwarsa di server ntfy" : `server ntfy membalas ${r.status}`);
+    const lines = (await r.text()).trim().split("\n"), parts = [], nonce = new Uint8Array(16);
+    if (lines.length !== count) throw new Error("berkasnya gak lengkap");
+    for (let i = 0; i < 12; i++) nonce[i] = parseInt(head.slice(i * 2, i * 2 + 2), 16);
+    for (let i = 0; i < count; i++) {
+      nonce[14] = i >>> 8; nonce[15] = i;
+      const b = lines[i].length <= PIECE * 2 ? openBytes(ch, lines[i], nonce) : null;
+      if (!b) throw new Error("berkasnya rusak");
+      parts.push(b);
+      await sleep(8);
+    }
+    const all = join(...parts);
+    if (all[0] !== 0xff || all[1] !== 0xd8 || all[2] !== 0xff) throw new Error("bukan foto JPEG");
+    return all;
+  }
   // true = terkirim. Kena batas ntfy (429) = berhenti dulu 10 menit.
   async publish(obj, now) {
     if (!this.cfg || now < this.blockedUntil) return false;
+    const day = Math.floor(now / 86400000); // jatah ntfy.sh dihitung per hari UTC
+    this.store.count({ d: day, n: this.sentToday(now) + 1 });
     try {
       const r = await fetch(`${this.cfg.server}/${this.cfg.out.topic}`, { method: "POST", body: seal(this.cfg.out, JSON.stringify(obj)) });
       if (r.ok) { this.sendErr = ""; return true; }

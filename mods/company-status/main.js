@@ -2,6 +2,7 @@ import { readState } from "./state.js";
 import { budgetSettings, budgetWeek, budgetAlert, fmtPct, fmtDayTime } from "./budget.js";
 import { View, div, svg } from "gpui-kit";
 import { KanbanEngine } from "./kanban.js";
+import { usageThresholds } from "./hp-staf.js";
 import { h_flex } from "gpui-base";
 import { spaces, panes, focused, agents, theme, run, window, keys, setBadge, setWindowTitle, openOverlay, shared, home, checking, readTextFile, notify } from "herdr";
 
@@ -33,12 +34,7 @@ function fmtLeft(sec) {
 // Peringatan sekali per jendela usage (sesi 5 jam / minggu) untuk tiap ambang; yang sudah muncul diingat
 // di localStorage, jadi gak muncul lagi setelah restart sampai jendelanya reset.
 // Ambangnya diatur dari dialog Usage Claude (tombol PERINGATAN), disimpan di shared("pixel-hq.usage-thresholds"):
-// daftar persen, [] = mati. Belum pernah diatur = 80 dan 95.
-const USAGE_ALERTS = [80, 95];
-function usageThresholds() {
-  const v = shared("pixel-hq.usage-thresholds");
-  return Array.isArray(v) ? v.filter((n) => typeof n === "number" && n > 0 && n <= 100).sort((a, b) => a - b) : USAGE_ALERTS;
-}
+// daftar persen, [] = mati (usageThresholds di hp-staf.js, dipakai juga buat kabar kuota ke HP).
 // Jatah harian (budget.js): sekali per hari saat pemakaian hari ini lewat jatahnya. Cuma notifikasi, gak menahan apa pun.
 function usageAlerts(u, history) {
   if (!u || Date.now() / 1000 - (u.at ?? 0) > 3600) return;
@@ -97,7 +93,7 @@ export default class WorkspaceStatus extends View {
     if (checking()) return;
     this.usage = null;
     this.history = [];
-    this.kb = new KanbanEngine();
+    this.kb = new KanbanEngine((ms) => cx.sleep(ms));
     cx.timer.every(3000, (cx) => this.kb.tick().then(() => cx.notify()).catch(() => {}));
     const loadUsage = (cx) => cx.spawn(async (cx) => {
       try {

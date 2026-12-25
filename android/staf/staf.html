@@ -48,17 +48,19 @@ return { duckMood, mood, speciesOf };
 })();
 const STATE = { working: ["Kerja", "#f9b84a"], blocked: ["Nunggu kamu", "#f5c2e7"], done: ["Kelar", "#a6e3a1"], idle: ["Santai", "#a6adc8"] };
 let last = [];
-// list: [[nama, program, keadaan, sejak (detik)], ...]. Yang gak berubah gak digambar ulang, jadi geraknya gak tersentak.
+// list: [[nama, program, keadaan, sejak (detik), alamat], ...]. Ketukan ditangkap Main.java (shouldOverrideUrlLoading).
+// Yang gak berubah gak digambar ulang, jadi geraknya gak tersentak.
 function show(list) {
   last = list;
   const s = document.getElementById("s"), old = new Map([...s.children].map((o) => [o.dataset.k, o]));
-  s.replaceChildren(...list.map(([name, program, status, since]) => {
-    const m = mood(status, Date.now() - since * 1000), k = `${name}\n${program}\n${status}\n${m}`;
+  s.replaceChildren(...list.map(([name, program, status, since, addr]) => {
+    const m = mood(status, Date.now() - since * 1000), k = `${name}\n${program}\n${status}\n${m}\n${addr}`;
     if (old.has(k)) return old.get(k);
     const o = document.createElement("div"), pic = document.createElement("i"), b = document.createElement("b"), t = document.createElement("span"), [label, color] = STATE[status] ?? STATE.idle;
     o.className = "o"; o.dataset.k = k; b.textContent = name; t.textContent = m === "snooze" ? "Tidur" : label; t.style.color = color;
     pic.append(duckMood(m, 56, { still, species: speciesOf(program), who: name }).e);
     o.append(pic, b, t);
+    if (addr) { o.setAttribute("role", "button"); o.tabIndex = 0; o.onclick = () => { location.href = `pixelhq:${encodeURIComponent(`staf/${addr}`)}`; }; }
     return o;
   }));
 }
