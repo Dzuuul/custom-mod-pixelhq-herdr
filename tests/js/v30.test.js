@@ -3,7 +3,7 @@
 import GLib from "gi://GLib";
 import { M, reset, ntfyPost } from "./mock.js";
 import { KanbanEngine, importInbox, historyEntry, addHistory, spareWait, wslArgv } from "./kanban.js";
-import { codeOf, newCode, parseCode, channel, seal, open, hmac, snapshot, parseCommand, HpLink, HP_SERVER } from "./hp.js";
+import { codeOf, newCode, parseCode, channel, seal, open, hmac, snapshot, parseCommand, sha256, HpLink, HP_SERVER } from "./hp.js";
 import { parsePlan, planPrompt, planCommand } from "./kanban-plan.js";
 import { reviewCommand } from "./kanban-review.js";
 import { makeWorktree, discardWorktree, openPr, prState, remoteWeb, newPrUrl, firstRepo } from "./kanban-git.js";
@@ -49,6 +49,7 @@ const wtTask = async (repo, o = {}) => {
 try {
 // ===== Aplikasi HP: enkripsi =====
 {
+  ok([0, 1, 55, 56, 63, 64, 65, 119, 120, 128, 3000].every((n) => { const x = Uint8Array.from({ length: n }, (_, i) => i * 7); return hexOf(sha256(x)) === GLib.compute_checksum_for_bytes(GLib.ChecksumType.SHA256, new GLib.Bytes(x)); }), "SHA-256 sama dengan GLib di semua batas blok");
   // RFC 4231, kasus 2 dan 6 (kunci lebih panjang dari satu blok)
   const b = (s) => Buffer.from(s, "utf8");
   ok(hexOf(hmac(b("Jefe"), b("what do ya want for nothing?"))) === "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843", "HMAC-SHA256: RFC 4231 kasus 2");
@@ -68,8 +69,8 @@ try {
   ok(open(pc, s) === "halo é 🚀" && seal(pc, "halo é 🚀") !== s, "segel bolak-balik, nonce selalu baru");
   ok(open(hp, s) === null, "pesan dari komputer gak bisa dipantulkan sebagai perintah HP");
   const raw = Buffer.from(s, "base64");
-  ok([0, 16, raw.length - 1].every((i) => { const x = Uint8Array.from(raw); x[i] ^= 1; return open(pc, Buffer.from(x).toString("base64")) === null; }), "pesan yang diubah ditolak");
-  ok(["", "abc", "!!!!", null, "A".repeat(9000)].every((x) => open(pc, x) === null), "sampah di topik diabaikan");
+  ok([0, 16, raw.length - 1].every((i) => { const x = Uint8Array.from(raw); x[i] ^= 1; return open(pc, GLib.base64_encode(x)) === null; }), "pesan yang diubah ditolak");
+  ok(["", "abc", "triggered", "!!!!", null, "A".repeat(9000)].every((x) => open(pc, x) === null), "sampah di topik diabaikan");
 }
 
 // ===== Aplikasi HP: papan =====
@@ -86,6 +87,19 @@ try {
   ok(snapshot([task({ failed: "Staf ilang", failedAt: 3 })], { now }).b[0].e === "Staf ilang" && snapshot([task({ column: "done", finishedAt: now - 2 * 86400000 })], { now }).b.length === 0, "alasan gagal ikut, yang kelar dari kemarin lusa gak");
   ok(parseCommand('{"v":1,"id":"a1","c":"jawab","i":"x","k":7,"x":" ya\\u001b[31m\\nlanjut "}').x === "ya[31m\nlanjut", "escape sequence di jawaban dibuang");
   ok([null, "x", '{"v":2,"id":"a","c":"sync"}', '{"v":1,"id":"a","c":"rm","i":"x","k":1}', '{"v":1,"id":"a","c":"jawab","i":"x","k":1,"x":" "}', '{"v":1,"id":"a","c":"stop","i":"x"}'].every((x) => parseCommand(x) === null), "perintah aneh ditolak");
+}
+
+// ===== Aplikasi HP: kode dari 3.0.0 di Herdr Windows 0.1.21 (huruf pemeriksa dari data kosong) diganti sendiri =====
+{
+  const good = codeOf(new Uint8Array(16).fill(7)), own = `${good}@http://10.0.2.2:8099`;
+  for (const [was, kept] of [["0000-0000-0000-0000-0000-0000-003G", false], ["baru", false], [good, true], [own, true]]) {
+    reset(); M.ntfy = []; M.fetches = []; M.sockets = [];
+    M.shared["pixel-hq.hp"] = { code: was, mode: "always" };
+    put([]);
+    await new KanbanEngine().tick();
+    const now = M.shared["pixel-hq.hp"];
+    ok(parseCode(now.code) !== null && (now.code === was) === kept && now.mode === "always", `kode ${was}: ${kept ? "dibiarkan" : "diganti yang benar"}`);
+  }
 }
 
 // ===== Aplikasi HP: ujung ke ujung lewat mesin =====

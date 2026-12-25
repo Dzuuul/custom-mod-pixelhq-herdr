@@ -19,7 +19,7 @@ import { readState } from "./state.js";
 import { opts, makeWorktree, gitStart, gitDiff, mergeWorktree, dropWorktree, discardWorktree, firstRepo, openPr, prState } from "./kanban-git.js";
 import { reviewCommand, parseReview, reviewFixPrompt, REVIEW_FIXES } from "./kanban-review.js";
 import { planCommand, parsePlan } from "./kanban-plan.js";
-import { HpLink, newCode, snapshot } from "./hp.js";
+import { HpLink, newCode, parseCode, snapshot } from "./hp.js";
 import { addScore, levelsOf } from "./level.js";
 
 const file = () => `${appHome()}/pixel-hq-kanban.json`;
@@ -516,7 +516,8 @@ export class KanbanEngine {
       }
       let hpCfg = null;
       try { hpCfg = shared("pixel-hq.hp"); } catch {}
-      if (hpCfg?.code === "baru") { hpCfg = { ...hpCfg, code: newCode() }; setShared("pixel-hq.hp", hpCfg); } // HUBUNGKAN HP di dialog
+      // "baru" = HUBUNGKAN HP di dialog. Kode buatan 3.0.0 di Herdr Windows 0.1.21 (huruf pemeriksanya salah) ikut diganti.
+      if (typeof hpCfg?.code === "string" && !hpCfg.code.includes("@") && !parseCode(hpCfg.code)) { hpCfg = { ...hpCfg, code: newCode() }; setShared("pixel-hq.hp", hpCfg); }
       const hpOn = this.hp.sync(typeof hpCfg?.code === "string" ? hpCfg.code : null, Date.now());
       const raw = await readTextFile(file()).catch(() => null);
       let d;

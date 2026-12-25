@@ -6,11 +6,13 @@
 // punya kodenya gak bisa membaca papan atau menyuruh agent.
 //   segel = nonce(16) || isi XOR HMAC-SHA256(kunciIsi, nonce || nomor blok) || HMAC-SHA256(kunciTanda, nonce || isi)[0..16]
 // Sama dengan android/src/id/pixelhq/hp/Crypt.java (tests/js/v30.test.js dan android/tes.sh memakai contoh yang sama).
-// JANGAN pakai webcrypto.subtle: di Herdr 0.1.18 satu panggilan importKey bikin seluruh aplikasinya crash.
+// SHA-256 dan base64-nya dihitung sendiri di sini, JANGAN diganti bawaan Herdr:
+// - webcrypto.subtle: di Herdr 0.1.18 satu panggilan importKey bikin seluruh aplikasinya crash.
+// - createHash().update(byte) dan Buffer.toString(): di Herdr 0.1.21 Windows byte-nya dianggap kosong, tanpa error.
 //
 // Pesan lama yang dikirim ulang (oleh server atau orang lain) gak berbahaya: tiap perintah terikat ke satu pertanyaan
 // (resultAt) atau satu kali jalan (sentAt), jadi yang udah lewat ditolak mesin kanban.
-import { createHash, randomBytes } from "crypto";
+import { randomBytes } from "crypto";
 import { WebSocket } from "websocket";
 
 export const HP_SERVER = "https://ntfy.sh";
@@ -26,11 +28,56 @@ const join = (...parts) => {
   for (const p of parts) { out.set(p, at); at += p.length; }
   return out;
 };
-const sha256 = (...parts) => { const h = createHash("sha256"); for (const p of parts) h.update(p); return h.digest(); };
-export function hmac(key, ...parts) {
+// 32 bit pertama pecahan akar pangkat `p` dari 64 bilangan prima pertama: tetapan SHA-256 (FIPS 180-4)
+const PRIMES = [];
+for (let n = 2; PRIMES.length < 64; n++) if (PRIMES.every((p) => n % p)) PRIMES.push(n);
+const frac = (x) => ((x - Math.floor(x)) * 4294967296) | 0;
+const K256 = Int32Array.from(PRIMES, (p) => frac(Math.cbrt(p))), H256 = Int32Array.from(PRIMES.slice(0, 8), (p) => frac(Math.sqrt(p)));
+// Lanjutkan hash dari keadaan `from` atas blok-blok 64 byte di `m`
+function blocks(from, m) {
+  const h = Int32Array.from(from), w = new Int32Array(64);
+  for (let at = 0; at < m.length; at += 64) {
+    for (let i = 0; i < 16; i++) { const j = at + i * 4; w[i] = (m[j] << 24) | (m[j + 1] << 16) | (m[j + 2] << 8) | m[j + 3]; }
+    for (let i = 16; i < 64; i++) {
+      const x = w[i - 15], y = w[i - 2];
+      w[i] = w[i - 16] + w[i - 7] + (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) + (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10));
+    }
+    let [a, b, c, d, e, f, g, z] = h;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (z + (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) + ((e & f) ^ (~e & g)) + K256[i] + w[i]) | 0;
+      const t2 = ((((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      z = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += z;
+  }
+  return h;
+}
+// Blok penutup SHA-256. done: byte yang udah masuk ke keadaan `from` sebelumnya.
+function finish(from, done, msg) {
+  const n = msg.length, m = new Uint8Array(((n + 72) >> 6) << 6), out = new Uint8Array(32);
+  m.set(msg); m[n] = 0x80;
+  for (let i = 0, bits = (done + n) * 8; i < 4; i++) m[m.length - 1 - i] = bits >>> (8 * i);
+  const h = blocks(from, m);
+  for (let i = 0; i < 32; i++) out[i] = h[i >> 2] >>> (24 - 8 * (i & 3));
+  return out;
+}
+export const sha256 = (...parts) => finish(H256, 0, join(...parts));
+// HMAC dengan satu kunci: blok kuncinya dihitung sekali, penting buat xor() yang memanggilnya tiap 32 byte
+function hmacWith(key) {
   const k = new Uint8Array(64);
   k.set(key.length > 64 ? sha256(key) : key);
-  return sha256(k.map((b) => b ^ 0x5c), sha256(k.map((b) => b ^ 0x36), ...parts));
+  const inner = blocks(H256, k.map((b) => b ^ 0x36)), outer = blocks(H256, k.map((b) => b ^ 0x5c));
+  return (...parts) => finish(outer, 64, finish(inner, 64, join(...parts)));
+}
+export const hmac = (key, ...parts) => hmacWith(key)(...parts);
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function base64(b) {
+  let s = "";
+  for (let i = 0; i < b.length; i += 3) {
+    const n = (b[i] << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0);
+    s += B64[n >> 18] + B64[(n >> 12) & 63] + (i + 1 < b.length ? B64[(n >> 6) & 63] : "=") + (i + 2 < b.length ? B64[n & 63] : "=");
+  }
+  return s;
 }
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -63,28 +110,29 @@ export function channel(master, dir) {
   return { topic: `phq${hex(hmac(master, utf8(`topik ${dir}`))).slice(0, 32)}`, enc: hmac(master, utf8(`isi ${dir}`)), mac: hmac(master, utf8(`tanda ${dir}`)) };
 }
 function xor(key, nonce, data) {
-  const out = new Uint8Array(data.length), n = new Uint8Array(4);
+  const out = new Uint8Array(data.length), n = new Uint8Array(4), mac = hmacWith(key);
   for (let at = 0, i = 0; at < data.length; at += 32, i++) {
     n[0] = i >>> 24; n[1] = i >>> 16; n[2] = i >>> 8; n[3] = i;
-    const block = hmac(key, nonce, n);
+    const block = mac(nonce, n);
     for (let j = 0; j < 32 && at + j < data.length; j++) out[at + j] = data[at + j] ^ block[j];
   }
   return out;
 }
 export function seal(ch, text, nonce = randomBytes(16)) {
   const body = xor(ch.enc, nonce, utf8(text));
-  return Buffer.from(join(nonce, body, hmac(ch.mac, nonce, body).slice(0, 16))).toString("base64");
+  return base64(join(nonce, body, hmac(ch.mac, nonce, body).slice(0, 16)));
 }
 // Isi pesan, atau null kalau bukan dari pemegang kode yang sama (atau rusak di jalan).
 export function open(ch, b64) {
   const s = String(b64 ?? "").trim();
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(s) || s.length > 8192) return null;
-  const all = Buffer.from(s, "base64");
+  let all;
+  try { all = Buffer.from(s, "base64"); } catch { return null; } // Herdr 0.1.21 melempar error kalau base64-nya gak pas
   if (all.length < 32) return null;
   const nonce = all.slice(0, 16), body = all.slice(16, all.length - 16), tag = all.slice(all.length - 16), want = hmac(ch.mac, nonce, body);
   let bad = 0;
   for (let i = 0; i < 16; i++) bad |= tag[i] ^ want[i];
-  return bad ? null : Buffer.from(xor(ch.enc, nonce, body)).toString("utf8");
+  return bad ? null : decodeURIComponent(hex(xor(ch.enc, nonce, body)).replace(/../g, "%$&"));
 }
 
 // ---- Papan buat HP: cuma yang perlu dilihat, dipangkas sampai muat di satu pesan ntfy.
