@@ -64,7 +64,7 @@ try {
   // contoh tetap di android/test/contoh.txt, dibandingkan juga dengan Crypt.java (android/tes.sh)
   const pc = channel(master, "pc"), hp = channel(master, "hp"), nonce = Uint8Array.from({ length: 16 }, (_, i) => 255 - i);
   const want = new TextDecoder().decode(GLib.file_get_contents(ARGV[0].replace("mods/company-kanban/main.js", "android/test/contoh.txt"))[1]).trim();
-  ok(`${code} ${pc.topic} ${hp.topic} ${seal(pc, "halo é 🚀 " + "x".repeat(60), nonce)}` === want, "sama dengan contoh yang dipakai aplikasi Android");
+  ok(`${code} ${pc.topic} ${hp.topic} ${seal(pc, "halo é 🚀 " + "x".repeat(60), nonce)}` === want.split(" ").slice(0, 4).join(" "), "sama dengan contoh yang dipakai aplikasi Android");
   const s = seal(pc, "halo é 🚀");
   ok(open(pc, s) === "halo é 🚀" && seal(pc, "halo é 🚀") !== s, "segel bolak-balik, nonce selalu baru");
   ok(open(hp, s) === null, "pesan dari komputer gak bisa dipantulkan sebagai perintah HP");

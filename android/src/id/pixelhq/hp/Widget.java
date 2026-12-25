@@ -1,12 +1,9 @@
 package id.pixelhq.hp;
 
-import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
-import android.content.Intent;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
@@ -22,10 +19,10 @@ import org.json.JSONObject;
 public final class Widget extends AppWidgetProvider {
     private static final int ROW_DP = 44, HEAD_DP = 58;
 
-    /** Satu baris. id = kartu yang dibuka waktu diketuk (null = papannya aja), since = 0 kalau durasinya gak perlu. */
+    /** Satu baris. open = layar yang dibuka waktu diketuk (Sync.openAt), since = 0 kalau durasinya gak perlu. */
     static final class Row {
-        final String id, label, title; final int color; final long since;
-        Row(String id, String label, int color, String title, long since) { this.id = id; this.label = label; this.color = color; this.title = title; this.since = since; }
+        final String open, label, title; final int color; final long since;
+        Row(String open, String label, int color, String title, long since) { this.open = open; this.label = label; this.color = color; this.title = title; this.since = since; }
     }
 
     static int[] ids(Context c) { return AppWidgetManager.getInstance(c).getAppWidgetIds(new ComponentName(c, Widget.class)); }
@@ -53,14 +50,14 @@ public final class Widget extends AppWidgetProvider {
             boolean running = "jalan".equals(s) || "cek".equals(s);
             if (running || "nanya".equals(s)) onBoard.add(who);
             Ui.Look l = Ui.lookOf(s);
-            ("kelar".equals(s) ? done : out).add(new Row(x.optString("i"), l.label + (who.isEmpty() ? "" : "  " + who), l.color, x.optString("t"), running ? x.optLong("k") : 0));
+            ("kelar".equals(s) ? done : out).add(new Row("kartu/" + x.optString("i"), l.label + (who.isEmpty() ? "" : "  " + who), l.color, x.optString("t"), running ? x.optLong("k") : 0));
         }
         for (int i = 0; crew != null && i < crew.length(); i++) {
             JSONArray a = crew.optJSONArray(i);
             if (a == null || onBoard.contains(a.optString(0))) continue;
             boolean ask = "blocked".equals(a.optString(2));
             if (!ask && !"working".equals(a.optString(2))) continue;
-            Row r = new Row(null, ask ? "NUNGGU KAMU" : "KERJA", ask ? Ui.PINK : Ui.AMBER, a.optString(0) + " di terminal", a.optLong(3) * 1000);
+            Row r = new Row(a.isNull(4) ? "papan" : "staf/" + a.optString(4), ask ? "NUNGGU KAMU" : "KERJA", ask ? Ui.PINK : Ui.AMBER, a.optString(0) + " di terminal", a.optLong(3) * 1000);
             if (ask) out.add(0, r); else out.add(r);
         }
         out.addAll(done);
@@ -75,17 +72,12 @@ public final class Widget extends AppWidgetProvider {
         return (ask > 0 ? ask + " nunggu kamu · " : "") + run + " jalan · " + wait + " antre";
     }
 
-    private static PendingIntent open(Context c, String what) {
-        Intent i = new Intent(c, Main.class).setAction(Intent.ACTION_VIEW).setData(Uri.parse("pixelhq:" + Uri.encode(what)));
-        return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-    }
-
     static RemoteViews view(Context c, int heightDp) {
         Store store = new Store(c);
         JSONObject board = store.board();
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget);
-        v.setOnClickPendingIntent(R.id.semua, open(c, "papan"));
-        v.setOnClickPendingIntent(R.id.tambah, open(c, "baru"));
+        v.setOnClickPendingIntent(R.id.semua, Sync.openAt(c, "papan"));
+        v.setOnClickPendingIntent(R.id.tambah, Sync.openAt(c, "baru"));
         v.removeAllViews(R.id.baris);
         boolean paired = store.code() != null, any = paired && store.boardAt() > 0;
         v.setViewVisibility(R.id.tambah, any ? View.VISIBLE : View.GONE);
@@ -106,7 +98,7 @@ public final class Widget extends AppWidgetProvider {
             one.setTextViewText(R.id.judul, r.title);
             if (r.since > 0) one.setChronometer(R.id.lama, SystemClock.elapsedRealtime() - Math.max(0, System.currentTimeMillis() - r.since), null, true);
             else one.setViewVisibility(R.id.lama, View.GONE);
-            one.setOnClickPendingIntent(R.id.satu, open(c, r.id == null ? "papan" : "kartu/" + r.id));
+            one.setOnClickPendingIntent(R.id.satu, Sync.openAt(c, r.open));
             v.addView(R.id.baris, one);
         }
         v.setViewVisibility(R.id.kosong, rows.isEmpty() ? View.VISIBLE : View.GONE);

@@ -19,26 +19,33 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Semua layarnya: menghubungkan ke komputer, terkunci, papan kanban, detail satu kartu, dan task baru. */
+/** Semua layarnya: menghubungkan ke komputer, terkunci, papan kanban, detail satu kartu, isi satu staf, dan task baru. */
 public final class Main extends Ui {
-    private static final int BOARD = 0, DETAIL = 1, NEW = 2;
+    private static final int BOARD = 0, DETAIL = 1, NEW = 2, STAFF = 3;
     private static final int TODO = 0, DOING = 1, DONE = 2;
     private static final String[] MODELS = {"Bawaan", "opus", "sonnet", "haiku", "fable"};
-    private static final int ASK_UNLOCK = 2;
+    private static final int ASK_UNLOCK = 2, ASK_PHOTO = 3;
     /** Setelah ditinggal selama ini, aplikasinya minta sidik jari atau PIN lagi. Perintah yang penting juga. */
     private static final long LOCK_MS = 5 * 60000;
+    /** Selama aplikasinya kebuka, komputer dikasih tahu tiap segini, biar staf yang berubah langsung dikirim (sendHp di kanban.js). */
+    private static final long HERE_MS = 4 * 60000;
 
     // 0 = terkunci / lagi dipakai. Bertahan selama prosesnya hidup, jadi bolak-balik aplikasi gak minta kunci terus.
     private static long unlockedAt, leftAt;
@@ -51,7 +58,7 @@ public final class Main extends Ui {
 
     // papan
     private View boardView, notifHint, powerHint;
-    private LinearLayout list, quota, strip;
+    private LinearLayout list, quota, strip, asks;
     private TextView status, stripButton, lockHint;
     private TextView[] tabs;
     private WebView web;
@@ -63,6 +70,13 @@ public final class Main extends Ui {
     // task baru
     private String draftTitle = "", draftText = "", draftModel = "";
     private boolean draftReview, draftWorktree;
+    private String draftSpace = "", draftTemplate = "", draftAgent = ""; // agent: "", "t:ALAMAT" (staf itu), atau "e:KUNCI" (agent baru)
+    private boolean draftKeep; // detail template-nya gak muat di sini: komputer memakai yang aslinya
+    private final List<Photo> draftPhotos = new ArrayList<>();
+    // staf
+    private String staffAt, staffShown, staffAsked, staffDraft = "";
+    private JSONObject staff;
+    private final Runnable here = this::here;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -81,11 +95,14 @@ public final class Main extends Ui {
         if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
         String to = i.getData() == null ? "" : Uri.decode(i.getData().getSchemeSpecificPart());
         if (Intent.ACTION_VIEW.equals(i.getAction())) {
-            page = to.equals("baru") ? NEW : to.startsWith("kartu/") ? DETAIL : BOARD;
+            page = to.equals("baru") ? NEW : to.startsWith("kartu/") ? DETAIL : to.startsWith("staf/") ? STAFF : BOARD;
             if (page == DETAIL) { openId = to.substring(6); Sync.detail = null; wantDetail = true; }
+            if (page == STAFF) showStaff(to.substring(5));
             return;
         }
         if (!Intent.ACTION_SEND.equals(i.getAction())) return;
+        Uri photo = i.getParcelableExtra(Intent.EXTRA_STREAM);
+        if (photo != null && String.valueOf(i.getType()).startsWith("image/")) { page = NEW; addPhoto(photo); }
         CharSequence body = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
         String s = body == null ? "" : body.toString().trim(), subject = i.getStringExtra(Intent.EXTRA_SUBJECT);
         if (s.isEmpty()) return;
@@ -112,11 +129,18 @@ public final class Main extends Ui {
         Sync.start(this);
         // minta papan terbaru; dibatasi biar buka-tutup aplikasi gak menghabiskan jatah pesan ntfy
         if (System.currentTimeMillis() - syncAt > 60000) { syncAt = System.currentTimeMillis(); Sync.send(this, Sync.hello(this), null); }
+        Sync.MAIN.removeCallbacks(here);
+        Sync.MAIN.postDelayed(here, HERE_MS);
         update();
+    }
+    private void here() {
+        Sync.send(this, Sync.command("sync", "w", Widget.ids(this).length > 0 ? 1 : 0, "q", 1), null);
+        Sync.MAIN.postDelayed(here, HERE_MS);
     }
 
     @Override protected void onStop() {
         Sync.screen = null;
+        Sync.MAIN.removeCallbacks(here);
         if (web != null) web.onPause(); // animasinya berhenti
         leftAt = SystemClock.elapsedRealtime();
         super.onStop();
@@ -136,6 +160,7 @@ public final class Main extends Ui {
         if (locked()) { setContentView(lockScreen()); if (!asking) unlock(null); return; }
         if (page == NEW && store.board().has("z")) setContentView(newTask());
         else if (page == DETAIL) { detailShown = null; if (wantDetail) { wantDetail = false; askDetail(); } drawDetail(); }
+        else if (page == STAFF) { staffShown = null; if (staffAsked == null) askStaff(); drawStaffPage(); }
         else { if (boardView == null) boardView = board(); setContentView(boardView); update(); }
     }
 
@@ -147,8 +172,9 @@ public final class Main extends Ui {
     /** Dipanggil waktu layarnya mau dibuka: ditinggal kelamaan = terkunci lagi. */
     private void expire() { if (leftAt > 0 && !fresh(leftAt)) unlockedAt = 0; leftAt = 0; }
 
-    private void unlock(Runnable then) {
-        Intent i = keyguard().createConfirmDeviceCredentialIntent("Pixel HQ", then == null ? "Buka papan kanban" : "Konfirmasi perintah ke komputer");
+    private void unlock(Runnable then) { unlock(then, then == null ? "Buka papan kanban" : "Konfirmasi perintah ke komputer"); }
+    private void unlock(Runnable then, String why) {
+        Intent i = keyguard().createConfirmDeviceCredentialIntent("Pixel HQ", why);
         if (i == null) { unlockedAt = SystemClock.elapsedRealtime(); if (then != null) then.run(); else route(); return; }
         afterUnlock = then;
         asking = true;
@@ -158,7 +184,17 @@ public final class Main extends Ui {
     /** Perintah yang menjalankan agent atau mengubah repo: kunci HP-nya harus baru dibuka. */
     private void guard(Runnable act) { if (!keyguard().isDeviceSecure() || fresh(unlockedAt)) act.run(); else unlock(act); }
 
+    /** Izin buat agent: sidik jari atau PIN tiap kali, dan gak bisa sama sekali dari HP tanpa kunci layar. */
+    private void approve(String what, Runnable act) {
+        if (keyguard().isDeviceSecure()) unlock(act, "Izinkan: " + what);
+        else toast("Pasang kunci layar di HP ini dulu, baru bisa memberi izin", true);
+    }
+
     @Override protected void onActivityResult(int code, int result, Intent data) {
+        if (code == ASK_PHOTO && result == RESULT_OK && data != null) {
+            if (data.getClipData() == null) addPhoto(data.getData());
+            else for (int i = 0; i < data.getClipData().getItemCount(); i++) addPhoto(data.getClipData().getItemAt(i).getUri());
+        }
         if (code != ASK_UNLOCK) return;
         asking = false;
         Runnable then = afterUnlock;
@@ -260,6 +296,8 @@ public final class Main extends Ui {
         body.addView(gap(quota, 4));
         strip = column();
         body.addView(gap(strip, 8));
+        asks = column();
+        body.addView(asks);
         list = column();
         body.addView(list);
         body.addView(gap(button("Putuskan dari komputer", DIM, v -> confirm("Putuskan HP ini? Buat menyambung lagi, ketik kodenya lagi.", "Putuskan", () -> {
@@ -275,7 +313,7 @@ public final class Main extends Ui {
         foot.setPadding(dp(14), dp(8), dp(14), dp(10));
         TextView add = button("+ TASK BARU", BG, v -> {
             JSONObject b = store.board();
-            if (!b.has("z")) toast(store.boardAt() == 0 ? "Papannya belum datang dari komputer" : "Perbarui dulu Pixel HQ di komputer ke 3.2", true);
+            if (!b.has("z")) toast(store.boardAt() == 0 ? "Papannya belum datang dari komputer" : "Perbarui dulu Pixel HQ di komputer ke 3.3", true);
             else if (b.optJSONArray("z").length() == 0) toast("Belum ada space di Herdr", true);
             else { page = NEW; route(); }
         });
@@ -293,6 +331,7 @@ public final class Main extends Ui {
     private void update() {
         if (store.code() == null || locked()) return;
         if (page == DETAIL) { drawDetail(); return; }
+        if (page == STAFF) { if (staffAsked != null && !staffAsked.equals(crewState(staffAt))) askStaff(); drawStaffPage(); return; }
         if (page != BOARD || boardView == null) return;
         long at = store.boardAt();
         String when = at == 0 ? "Nunggu papan dari komputer…" : "Papan " + clock(at);
@@ -305,6 +344,7 @@ public final class Main extends Ui {
         JSONObject board = store.board();
         drawQuota(board.optJSONArray("u"));
         drawStaff(board.optJSONArray("f"));
+        drawAsks(board.optJSONArray("f"));
 
         JSONArray cards = Store.cards(board);
         int[] count = new int[3];
@@ -388,6 +428,12 @@ public final class Main extends Ui {
             web.getSettings().setAllowContentAccess(false);
             web.setWebViewClient(new WebViewClient() {
                 @Override public void onPageFinished(WebView v, String url) { if (v == web) { webReady = true; update(); } }
+                @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest q) { // staf diketuk
+                    Uri u = q.getUrl();
+                    String to = "pixelhq".equals(u.getScheme()) ? Uri.decode(u.getEncodedSchemeSpecificPart()) : "";
+                    if (to.startsWith("staf/")) { showStaff(to.substring(5)); route(); }
+                    return true;
+                }
                 @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { // memorinya diambil sistem: jangan ikut mati
                     if (v == web) { strip.removeAllViews(); web = null; }
                     v.destroy();
@@ -470,11 +516,12 @@ public final class Main extends Ui {
     }
 
     /** Kirim, tombolnya mati selama nunggu, dan jawaban komputernya ditampilkan. */
-    private void send(View button, JSONObject cmd, Sync.Done then) {
+    private void send(View button, JSONObject cmd, Sync.Done then) { send(button, cmd, null, then); }
+    private void send(View button, JSONObject cmd, List<Photo> photos, Sync.Done then) {
         button.setEnabled(false);
         button.setAlpha(0.4f);
-        toast("Mengirim…", false);
-        Sync.send(getApplicationContext(), cmd, (ok, m) -> {
+        toast(photos == null || photos.isEmpty() ? "Mengirim…" : "Mengirim foto…", false);
+        Sync.send(getApplicationContext(), cmd, photos, (ok, m) -> {
             button.setEnabled(true);
             button.setAlpha(1);
             toast(m, !ok);
@@ -556,19 +603,181 @@ public final class Main extends Ui {
     static String span(long ms) { long m = ms / 60000; return m < 1 ? ms / 1000 + " detik" : m < 60 ? m + " menit" : m / 60 + " jam " + m % 60 + " menit"; }
     static String tokens(long n) { return n < 1000 ? "" + n : n < 1000000 ? n / 1000 + " rb" : String.format(Locale.US, "%.1f jt", n / 1e6).replace('.', ','); }
 
+    // ---- satu staf: isi terminalnya, dan jawaban buat agent mana pun (di kanban atau bukan)
+
+    private boolean pc33() { return store.board().optInt("x") >= 33; }
+    /** Tombol di atas daftar kartu buat tiap staf yang nunggu izin atau jawaban di terminalnya. */
+    private void drawAsks(JSONArray crew) {
+        asks.removeAllViews();
+        for (int i = 0; pc33() && crew != null && i < crew.length(); i++) {
+            JSONArray a = crew.optJSONArray(i);
+            if (!"blocked".equals(a.optString(2))) continue;
+            String at = a.optString(4);
+            asks.addView(gap(button(a.optString(0) + " nunggu kamu ›", PINK, x -> { showStaff(at); route(); }), 10));
+        }
+    }
+    private String crewState(String addr) {
+        JSONArray crew = store.board().optJSONArray("f");
+        for (int i = 0; crew != null && i < crew.length(); i++) if (crew.optJSONArray(i).optString(4).equals(addr)) return crew.optJSONArray(i).optString(2) + crew.optJSONArray(i).optLong(3);
+        return "";
+    }
+    private void showStaff(String addr) {
+        if (!addr.equals(staffAt)) staffDraft = "";
+        staffAt = addr;
+        staff = null;
+        staffAsked = null;
+        page = STAFF;
+    }
+    private void askStaff() {
+        String addr = staffAt;
+        staffAsked = crewState(addr);
+        Sync.send(getApplicationContext(), Sync.command("staf", "i", addr), (ok, m) -> {
+            if (page != STAFF || !addr.equals(staffAt)) return;
+            if (ok) { staff = Sync.reply; drawStaffPage(); } else toast(m, true);
+        });
+    }
+    private void drawStaffPage() {
+        if (locked()) return;
+        JSONObject d = staff;
+        String look = String.valueOf(d);
+        if (look.equals(staffShown)) return;
+        staffShown = look;
+        LinearLayout v = column();
+        v.setPadding(dp(14), dp(10), dp(14), dp(24));
+        v.addView(button("‹ PAPAN", DIM, x -> onBackPressed()), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (d == null) { v.addView(gap(text("Membaca terminalnya di komputer…", 14, DIM), 12)); setContentView(scroll(v)); return; }
+        String s = d.optString("s"), kind = d.optString("h"), k = d.optString("k");
+        boolean asks = "blocked".equals(s), permit = "izin".equals(kind);
+        TextView state = text((permit ? "MINTA IZIN" : asks ? "NUNGGU KAMU" : "working".equals(s) ? "KERJA" : "done".equals(s) ? "SELESAI" : "SANTAI") + "  " + d.optString("g"), 12, asks ? PINK : "working".equals(s) ? AMBER : "done".equals(s) ? GREEN : DIM);
+        state.setTypeface(Typeface.MONOSPACE);
+        v.addView(gap(state, 12));
+        v.addView(gap(heading(d.optString("n"), 18, TEXT), 2));
+        String body = d.optString(kind.isEmpty() ? "r" : "b");
+        TextView t = text(body.isEmpty() ? "Belum ada isinya." : body, permit ? 13 : 15, TEXT);
+        if (!kind.isEmpty() || asks || "working".equals(s)) t.setTypeface(Typeface.MONOSPACE);
+        t.setTextIsSelectable(true);
+        t.setPadding(dp(12), dp(10), dp(12), dp(10));
+        t.setBackground(box(CARD, asks ? PINK : CARD));
+        v.addView(gap(t, 10));
+        String[] why = {"", permit ? "Isinya gak kebaca utuh dari sini (panelnya kecil, atau kepanjangan), jadi izinnya cuma bisa dikasih di komputer. Menolak bisa dari sini." : "Isinya gak kebaca utuh dari sini. Jawab di komputer.",
+            "Yang ini cuma bisa dijawab di komputer.", "Ada pilihan panjang yang cuma bisa dipilih di komputer."};
+        int w = Math.max(0, Math.min(3, d.optInt("w")));
+        if (w > 0) v.addView(gap(text(why[w], 14, AMBER), 10));
+
+        JSONArray o = d.optJSONArray("o");
+        EditText in = null;
+        if (!asks && !"working".equals(s)) in = prose("Balas " + d.optString("n"), 8);
+        for (int i = 0; o != null && i < o.length(); i++) if (o.optJSONArray(i).optInt(2) == 1) in = prose(o.optJSONArray(i).optString(1), 8);
+        EditText say = in;
+        if (say != null) { say.setText(staffDraft); say.addTextChangedListener(new Typed(x -> staffDraft = x)); }
+        for (int i = 0; o != null && i < o.length(); i++) {
+            JSONArray one = o.optJSONArray(i);
+            String label = one.optString(1);
+            int n = one.optInt(0);
+            boolean free = one.optInt(2) == 1, no = label.matches("(?s)(No|Cancel)\\b.*");
+            if (free) v.addView(gap(say, 10));
+            v.addView(gap(button(free ? "KIRIM: " + label : label, no ? RED : permit ? AMBER : PINK, x -> {
+                if (free && staffDraft.trim().isEmpty()) { say.setError("Isi dulu"); say.requestFocus(); return; }
+                Runnable go = () -> staffSend(x, Sync.command("pilih", "i", staffAt, "k", k, "n", n, "x", free ? staffDraft.trim() : null));
+                if (permit && !no && (!free || label.startsWith("Yes"))) approve(label, go); else guard(go);
+            }), 8));
+        }
+        if (!asks && say != null) {
+            v.addView(gap(say, 10));
+            v.addView(gap(button("KIRIM", GREEN, x -> { if (!staffDraft.trim().isEmpty()) guard(() -> staffSend(x, Sync.command("pesan", "i", staffAt, "k", k, "x", staffDraft.trim()))); }), 8));
+        }
+        v.addView(gap(button("BACA LAGI", DIM, x -> { toast("Membaca lagi…", false); askStaff(); }), 18));
+        setContentView(scroll(v));
+    }
+    /** Setelah terkirim, terminalnya dibaca lagi: bisa ada pertanyaan berikutnya. */
+    private void staffSend(View button, JSONObject cmd) {
+        String addr = staffAt;
+        send(button, cmd, (ok, m) -> {
+            if (page != STAFF || !addr.equals(staffAt)) return;
+            if (ok) staffDraft = "";
+            else if (Sync.LATE.equals(m)) return;
+            Sync.MAIN.postDelayed(() -> { if (page == STAFF && addr.equals(staffAt)) askStaff(); }, ok ? 2500 : 0);
+        });
+    }
+
     // ---- task baru
+
+    private void addPhoto(Uri from) {
+        if (from == null) return;
+        if (store.board().has("z") && !pc33()) { toast("Perbarui dulu Pixel HQ di komputer ke 3.3 buat mengirim foto", true); return; }
+        android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            Photo p;
+            try { p = Photo.read(app, from); } catch (IOException | RuntimeException e) { p = null; } // berkasnya rusak, atau aplikasinya gak ngasih izin baca
+            Photo got = p;
+            Sync.MAIN.post(() -> {
+                if (got == null) toast("Fotonya gak kebaca", true);
+                else if (draftPhotos.size() >= Photo.MAX) toast("Paling banyak " + Photo.MAX + " foto", true);
+                else { draftPhotos.add(got); if (page == NEW && !isDestroyed()) route(); }
+            });
+        }).start();
+    }
+    private void pickTemplate(String name) {
+        draftTemplate = name;
+        draftKeep = false;
+        if (name.isEmpty()) return;
+        toast("Mengambil template…", false);
+        Sync.send(getApplicationContext(), Sync.command("templat", "x", name), (ok, m) -> {
+            if (!name.equals(draftTemplate)) return;
+            if (!ok) { draftTemplate = ""; toast(m, true); if (page == NEW) route(); return; }
+            JSONObject d = Sync.reply;
+            draftTitle = d.optString("x");
+            draftText = d.optString("d");
+            draftKeep = d.optInt("l") == 1;
+            draftModel = d.optString("m");
+            draftAgent = d.optString("e").isEmpty() ? "" : "e:" + d.optString("e");
+            draftReview = d.optString("f").contains("r");
+            draftWorktree = d.optString("f").contains("w");
+            draftSpace = d.optString("p");
+            if (page == NEW) route();
+        });
+    }
+    /** Pilihan agent buat space yang lagi dipilih: otomatis, staf yang ada di situ, atau agent lain yang terpasang. */
+    private void drawAgents(LinearLayout into, String space) {
+        List<String> keys = new ArrayList<>(), names = new ArrayList<>();
+        keys.add("");
+        names.add("Otomatis");
+        JSONArray crew = store.board().optJSONArray("f"), other = store.board().optJSONArray("g");
+        for (int i = 0; crew != null && i < crew.length(); i++) {
+            JSONArray a = crew.optJSONArray(i);
+            if (!a.optString(5).equals(space)) continue;
+            keys.add("t:" + a.optString(4));
+            names.add(a.optString(0) + ("working".equals(a.optString(2)) ? " (kerja)" : ""));
+        }
+        for (int i = 0; other != null && i < other.length(); i++) { keys.add("e:" + other.optJSONArray(i).optString(0)); names.add(other.optJSONArray(i).optString(1)); }
+        if (!keys.contains(draftAgent)) {
+            if (draftAgent.startsWith("e:")) { keys.add(draftAgent); names.add(draftAgent.substring(2)); } else draftAgent = "";
+        }
+        into.removeAllViews();
+        into.addView(chips(names.toArray(new String[0]), keys.indexOf(draftAgent), PEACH, i -> draftAgent = keys.get(i)));
+    }
 
     private View newTask() {
         JSONArray z = store.board().optJSONArray("z");
         String[] spaces = new String[z.length()];
         int[] chosen = {0};
-        for (int i = 0; i < spaces.length; i++) { spaces[i] = z.optString(i); if (spaces[i].equals(store.space())) chosen[0] = i; }
+        for (int i = 0; i < spaces.length; i++) { spaces[i] = z.optString(i); if (spaces[i].equals(draftSpace.isEmpty() ? store.space() : draftSpace)) chosen[0] = i; }
 
         LinearLayout v = column();
         v.setPadding(dp(14), dp(10), dp(14), dp(24));
         v.addView(button("‹ PAPAN", DIM, x -> onBackPressed()), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         v.addView(gap(heading("TASK BARU", 18, GREEN), 12));
-        EditText title = prose("Judul, misalnya: Benerin tombol simpan", 3), detail = prose("Detail (boleh kosong)", 12);
+        JSONArray y = store.board().optJSONArray("y");
+        if (y != null && y.length() > 0) {
+            String[] names = new String[y.length() + 1];
+            names[0] = "Kosong";
+            int at = 0;
+            for (int i = 1; i < names.length; i++) { names[i] = y.optString(i - 1); if (names[i].equals(draftTemplate)) at = i; }
+            v.addView(gap(text("Template", 13, DIM), 12));
+            v.addView(gap(chips(names, at, GREEN, i -> pickTemplate(i == 0 ? "" : names[i])), 6));
+            if (at > 0) v.addView(gap(text("Cek, prioritas, batas, dan jadwal dari template-nya ikut dipakai.", 13, DIM), 6));
+        }
+        EditText title = prose("Judul, misalnya: Benerin tombol simpan", 3), detail = prose(draftKeep ? "Detail template-nya panjang, dipakai utuh. Isi di sini cuma kalau mau menggantinya." : "Detail (boleh kosong)", 12);
         detail.setMinLines(4);
         detail.setGravity(Gravity.TOP);
         title.setText(draftTitle);
@@ -578,7 +787,13 @@ public final class Main extends Ui {
         v.addView(gap(title, 10));
         v.addView(gap(detail, 8));
         v.addView(gap(text("Space", 13, DIM), 14));
-        v.addView(gap(chips(spaces, chosen[0], BLUE, i -> chosen[0] = i), 6));
+        LinearLayout agents = column();
+        v.addView(gap(chips(spaces, chosen[0], BLUE, i -> { chosen[0] = i; draftSpace = spaces[i]; if (pc33()) drawAgents(agents, spaces[i]); }), 6));
+        if (pc33()) {
+            v.addView(gap(text("Dikerjakan oleh", 13, DIM), 14));
+            drawAgents(agents, spaces[chosen[0]]);
+            v.addView(gap(agents, 6));
+        }
         v.addView(gap(text("Model", 13, DIM), 14));
         int m = 0;
         for (int i = 1; i < MODELS.length; i++) if (MODELS[i].equals(draftModel)) m = i;
@@ -593,16 +808,40 @@ public final class Main extends Ui {
         share(extra, opt[1], 1);
         v.addView(gap(extra, 14));
         v.addView(gap(text("REVIEW: Claude kedua memeriksa hasilnya. WORKTREE: dikerjakan di salinan repo, lalu kamu yang GABUNG.", 13, DIM), 6));
+        if (pc33()) {
+            LinearLayout shots = row();
+            for (Photo p : draftPhotos) {
+                ImageView pic = new ImageView(this);
+                pic.setImageBitmap(p.thumb);
+                pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                pic.setContentDescription("Foto lampiran, ketuk buat membuangnya");
+                pic.setOnClickListener(x -> confirm("Buang foto ini?", "Buang", () -> { draftPhotos.remove(p); route(); }));
+                LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(64), dp(64));
+                size.rightMargin = dp(8);
+                shots.addView(pic, size);
+            }
+            if (draftPhotos.size() < Photo.MAX) shots.addView(button("+ FOTO", LILAC, x -> {
+                try { startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), ASK_PHOTO); }
+                catch (ActivityNotFoundException e) { toast("Gak ada aplikasi galeri di HP ini", true); }
+            }));
+            v.addView(gap(shots, 14));
+        }
         LinearLayout go = row();
         for (boolean run : new boolean[] {false, true}) {
             share(go, button(run ? "KERJAKAN ▶" : "MASUK ANTREAN", run ? AMBER : BLUE, x -> {
                 String t = draftTitle.trim(), space = spaces[chosen[0]];
                 if (t.isEmpty()) { title.setError("Judulnya belum diisi"); title.requestFocus(); return; }
                 store.space(space);
-                JSONObject c = Sync.command("baru", "x", t, "d", draftText.trim(), "p", space, "m", draftModel, "f", (run ? "k" : "") + (draftReview ? "r" : "") + (draftWorktree ? "w" : ""));
-                guard(() -> send(x, c, (ok, msg) -> {
+                boolean staffPick = draftAgent.startsWith("t:");
+                if (staffPick && draftWorktree) { toast("WORKTREE selalu dikerjakan agent baru. Pilih Otomatis, atau matikan WORKTREE.", true); return; }
+                String agent = draftAgent.isEmpty() ? null : draftAgent.substring(2);
+                List<Photo> photos = new ArrayList<>(draftPhotos);
+                JSONObject c = Sync.command("baru", "t", staffPick ? agent : null, "e", staffPick ? null : agent, "y", draftTemplate.isEmpty() ? null : draftTemplate, "l", draftKeep && draftText.trim().isEmpty() ? 1 : null, "x", t, "d", draftText.trim(), "p", space, "m", draftModel, "f", (run ? "k" : "") + (draftReview ? "r" : "") + (draftWorktree ? "w" : ""));
+                guard(() -> send(x, c, photos, (ok, msg) -> {
                     if (!ok && !Sync.LATE.equals(msg)) return; // yang belum dijawab komputer tetap masuk nanti, jadi jangan dikirim dua kali
-                    draftTitle = draftText = "";
+                    draftTitle = draftText = draftTemplate = draftAgent = "";
+                    draftKeep = false;
+                    draftPhotos.clear();
                     tab = run ? DOING : TODO;
                     if (page == NEW) { page = BOARD; route(); }
                 }));

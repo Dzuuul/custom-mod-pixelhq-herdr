@@ -15,13 +15,16 @@
 // Versi 3.0: aplikasi HP (hp.js), PECAH satu tujuan jadi beberapa task (kanban-plan.js), SISA KUOTA, BUAT PR dan BUANG
 // worktree (kanban-git.js), level staf dan piala (level.js), dan worktree di WSL dari Herdr Windows.
 // Versi 3.2: kanban di aplikasi HP (tambah task, KERJAKAN, HAPUS, ULANGI, GABUNG, BUAT PR, detail kartu, kuota, staf).
+// Versi 3.3: jawab agent mana pun dari HP (hp-staf.js), kabar kuota, rekap harian, template, dan foto dari HP.
 import { agents, terminals, spaces, panes, shared, setShared, hc, run, exec, window, home, appHome, readTextFile, writeTextFile, notify, knownAgents } from "herdr";
+import * as fs from "fs/promises";
 import { readState } from "./state.js";
 import { opts, makeWorktree, gitStart, gitDiff, mergeWorktree, dropWorktree, discardWorktree, firstRepo, openPr, prState } from "./kanban-git.js";
 import { reviewCommand, parseReview, reviewFixPrompt, REVIEW_FIXES } from "./kanban-review.js";
 import { planCommand, parsePlan } from "./kanban-plan.js";
 import { mapCommand, parseMap, impactCommand, parseImpact, mapHint } from "./kanban-map.js";
-import { HpLink, newCode, parseCode, snapshot, detailOf, actionsOf, stampOf, spaceNamed, spaceNames, usageOf, crewOf, FRESH, FRESH_MS } from "./hp.js";
+import { HpLink, newCode, parseCode, snapshot, detailOf, actionsOf, stampOf, spaceNamed, spaceNames, usageOf, crewOf, cut, templateOf, FRESH, FRESH_MS, STAFF_MS } from "./hp.js";
+import { staffView, askText, picked, quotaNews, recapOf, dayOf, usageThresholds, RECAP_HOUR } from "./hp-staf.js";
 import { addScore, levelsOf } from "./level.js";
 
 const file = () => `${appHome()}/pixel-hq-kanban.json`;
@@ -29,6 +32,11 @@ const file = () => `${appHome()}/pixel-hq-kanban.json`;
 const inboxFile = () => `${appHome()}/pixel-hq-kanban-inbox.json`;
 // Riwayat task yang udah kelar/gagal, buat rekap di dialog Usage. Cuma mesin ini yang menulisnya.
 export const historyFile = () => `${appHome()}/pixel-hq-kanban-history.json`;
+// Template dan gambar lampiran milik dialog kanban (company-kanban/main.js: tplFile, IMG_DIR). Foto dari HP ikut disimpan di situ.
+const tplFile = () => `${appHome()}/pixel-hq-kanban-templates.json`;
+const IMG_DIR = "pixel-hq-kanban-img";
+const LIVE_MAX = 150, SPARE_FROM = 200; // pesan sehari ke HP yang boleh langsung, dan sisa buat yang penting (lihat sendHp)
+const templateNamed = (l, name) => l.find((x) => cut(x.name, 40) === name) ?? null;
 // File di ~/.local/state/pixel-hq (ditulis statusline dan hook Claude Code), dibaca lewat readState: di Windows
 // juga dari WSL, tempat Claude Code-nya bisa jalan (cuma dari distro yang lagi jalan). Itu manggil wsl.exe, jadi
 // yang dicek terus-terusan di-cache, di sini dan di state.js (dibagi dengan status bar).
@@ -398,7 +406,12 @@ const parse = (r) => { try { return r ? JSON.parse(r) : null; } catch { return n
 const readJson = async (path) => parse(await readTextFile(path).catch(() => null));
 
 export class KanbanEngine {
-  constructor() {
+  // sleep: jeda (cx.sleep), biar pekerjaan panjang gak menahan jendela Herdr
+  constructor(sleep = () => Promise.resolve()) {
+    this.sleep = sleep;
+    this.photo = null; // foto dari HP yang lagi diambil (satu task sekaligus): { id, done, images, why }
+    this.tpl = { at: 0, list: [] };
+    this.others = { at: 0, list: [] };
     this.busy = false; this.counts = { todo: 0, doing: 0, failed: 0, asking: 0, held: 0, checking: 0 }; this.reads = new Map();
     this.checks = new Map(); // cek yang lagi jalan: `${id}:${sentAt}:${putaran}` -> { at, done, result }
     this.testedPush = 0;
@@ -410,6 +423,7 @@ export class KanbanEngine {
     this.hp = new HpLink({
       get: (topic) => { const x = shared("pixel-hq.hp-last"); return x?.topic === topic ? x.id : null; },
       set: (topic, id) => setShared("pixel-hq.hp-last", { topic, id }),
+      count: (x) => (x ? setShared("pixel-hq.hp-sent", x) : shared("pixel-hq.hp-sent")),
     });
     this.news = []; this.acks = []; this.loud = new Set(); this.rung = new Set(); this.hpSig = ""; this.hpAt = 0; this.hpBusy = false; this.hpForce = false;
     this.crewSig = ""; this.hpSeen = 0; this.since = new Map(); // since: alamat staf -> { status, at }, buat gambar staf di HP
@@ -433,12 +447,85 @@ export class KanbanEngine {
   }
 
   // Layar terminal (hc read), buat HASIL agent yang gak punya hook. "" kalau gak kebaca.
-  async screen(addr) {
-    const r = await hc(["read", addr, "--json", "--lines", "80"]).catch(() => null);
+  async screen(addr) { return screenText(await this.rawScreen(addr, 80)); }
+  async rawScreen(addr, lines = 0) {
+    const r = await hc(["read", addr, "--json", ...(lines ? ["--lines", String(lines)] : [])]).catch(() => null);
     if (!r || r.code !== 0 || !r.stdout) return "";
-    let text = r.stdout;
-    try { const j = JSON.parse(r.stdout); if (typeof j?.text === "string") text = j.text; } catch {}
-    return screenText(text);
+    try { const j = JSON.parse(r.stdout); if (typeof j?.text === "string") return j.text; } catch {}
+    return r.stdout;
+  }
+
+  // ---- staf buat aplikasi HP
+  // Isi satu staf: dialognya kalau lagi nunggu kamu, selain itu balasan terakhir (hook Claude) atau layarnya.
+  async staff(a, machine, now) {
+    const r = await hc(["get", a.address, "--json"]).catch(() => null), x = (r?.code === 0 && parse(r.stdout)) || {};
+    const claude = isClaude(a), status = String(x.status?.state ?? a.status ?? "idle"), screen = await this.rawScreen(a.address);
+    let text = "";
+    if (claude && (status === "idle" || status === "done")) text = str((await this.state(lastOf(a.address), 0, machine))?.text, 4000);
+    return staffView({ addr: a.address, name: staffName(a), program: a.program?.name ?? a.app ?? "", status, kind: x.status?.kind, claude, screen, cols: x.cols, text: text || screenText(screen) }, now);
+  }
+  // Balasan atau pilihan dialog dari HP. Terminalnya dibaca lagi: isinya harus sama dengan yang dilihat di HP.
+  async answerStaff(c, a, machine, now, ack) {
+    const { d } = await this.staff(a, machine, now), who = staffName(a);
+    if (d.k !== c.k) { ack("Isinya udah berubah, cek lagi"); return; }
+    const press = (args) => hc(args).then((r) => r?.code === 0, () => false);
+    if (c.c === "pesan") {
+      if (d.s === "working" || d.s === "blocked") { ack(d.s === "working" ? `${who} lagi kerja` : `${who} nunggu pilihan, bukan pesan`); return; }
+      if (await press(["send", a.address, c.x])) ack(`Dikirim ke ${who}`, true); else ack("Gagal kirim ke terminal staf");
+      return;
+    }
+    const o = (d.o ?? []).find((x) => x[0] === c.n);
+    if (!o) { ack("Pilihan itu cuma bisa dari komputer"); return; }
+    if (o[2] && !c.x) { ack("Isi dulu jawabannya"); return; }
+    if (!await press(["keys", a.address, String(c.n)])) { ack("Gagal menekan tombol di terminal staf"); return; }
+    if (o[2]) {
+      let ready = false;
+      for (let i = 0; i < 15 && !ready; i++) { await this.sleep(80); ready = picked(await this.rawScreen(a.address), c.n); }
+      if (!ready) { ack("Kolom isiannya gak kebuka, jawab di komputer"); return; }
+      if (!await press(["send", "--force", a.address, c.x])) { ack("Gagal kirim ke terminal staf"); return; }
+    }
+    ack(`${who}: ${o[1].slice(0, 60)}`, true);
+  }
+  // Kabar staf di luar kanban, waktu kamu lagi gak di depan Herdr: nunggu kamu, atau selesai setelah kerja semenit lebih.
+  // Ditunggu 10 detik dulu, biar yang cuma sebentar gak bunyi.
+  staffNews(ag, now, away, machineOf) {
+    for (const a of ag) {
+      const x = this.since.get(a.address), asks = a.status === "blocked";
+      if (!x || x.told || now - x.at < 10000 || a.status === "working" || (asks && !away)) continue;
+      x.told = true;
+      let sub = false; try { sub = Boolean(terminals().find((q) => q.address === a.address)?.parent); } catch {}
+      if (sub || !away || (!asks && (x.mine || x.ran < 60000))) continue;
+      const say = (t, b, l) => { this.news = [...this.news, { t, b: b.replace(/\s+/g, " ").slice(0, 300), l, s: a.address }].slice(-10); };
+      if (asks) hc(["get", a.address, "--json"]).then((r) => parse(r.stdout)?.status, () => null).then((q) => say(`${staffName(a)} nunggu kamu`, askText(q?.kind, q?.msg), "warning"));
+      else this.staff(a, machineOf(a.address), now).then(({ d }) => say(`${staffName(a)} selesai`, d.r ?? "", "info"), () => {});
+    }
+  }
+  async templates(now) {
+    if (now - this.tpl.at > 15000) {
+      const l = (await readJson(tplFile()))?.templates;
+      this.tpl = { at: now, list: (Array.isArray(l) ? l : []).filter((x) => x && typeof x.name === "string" && x.name.trim() && x.f && typeof x.f === "object").slice(-12) };
+    }
+    return this.tpl.list;
+  }
+  // Agent selain Claude yang terpasang di komputer ini, buat pilihan di form HP: [[kunci, nama]]
+  async otherAgents(now) {
+    if (now - this.others.at > 300000) {
+      const l = await knownAgents().catch(() => null);
+      this.others = { at: now, list: (Array.isArray(l) ? l : []).filter((x) => x?.installed && x.run?.length && x.key !== "claude").slice(0, 6).map((x) => [x.key, cut(x.name, 20)]) };
+    }
+    return this.others.list;
+  }
+  // Ambil foto-foto satu task dari server ntfy, simpan sebagai lampiran.
+  async fetchPhotos(list) {
+    const out = [];
+    await fs.mkdir(`${appHome()}/${IMG_DIR}`, { recursive: true }).catch(() => {});
+    for (const g of list) {
+      const b = await this.hp.photo(g, this.sleep), rel = `${IMG_DIR}/k-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.jpg`, path = `${appHome()}/${rel}`;
+      await fs.writeFile(path, b);
+      if ((await fs.readFile(path)).length !== b.length) throw new Error("gagal disimpan di komputer");
+      out.push({ file: rel, w: g[3], h: g[4], bytes: b.length });
+    }
+    return out;
   }
 
   // Kirim notifikasi ke HP kalau diatur. `force`: tes dari dialog (abaikan mode, laporkan hasilnya).
@@ -461,15 +548,17 @@ export class KanbanEngine {
     if (this.away(cfg.mode)) for (const t of tasks) if (t.asking && !t.failed) this.loud.add(`${t.id}:${t.resultAt ?? 0}`);
     for (const k of this.loud) if (!tasks.some((t) => t.asking && `${t.id}:${t.resultAt ?? 0}` === k)) this.loud.delete(k);
     const news = this.news.slice(0, 5), acks = this.acks.slice(0, 10);
-    const use = usageOf(await this.state(USAGE, 20000), now), z = spaceNames(sps);
-    const snap = snapshot(tasks, { now, loud: this.loud, extra: { z, f: crew, ...(use ? { u: use } : {}), ...(news.length ? { n: news } : {}), ...(acks.length ? { r: acks } : {}) } });
-    const sig = JSON.stringify([snap.b, z]), crewSig = JSON.stringify(crew), rung = new Set(snap.b.filter((c) => c.l).map((c) => `${c.i}:${c.k}`)), ring = [...rung].some((k) => !this.rung.has(k));
+    const use = usageOf(await this.state(USAGE, 20000), now), z = spaceNames(sps), y = (await this.templates(now)).map((x) => cut(x.name, 40)), g = await this.otherAgents(now);
+    const snap = snapshot(tasks, { now, loud: this.loud, extra: { x: 33, z, f: crew, ...(y.length ? { y } : {}), ...(g.length ? { g } : {}), ...(use ? { u: use } : {}), ...(news.length ? { n: news } : {}), ...(acks.length ? { r: acks } : {}) } });
+    const sig = JSON.stringify([snap.b, z, y, g]), crewSig = JSON.stringify(crew), rung = new Set(snap.b.filter((c) => c.l).map((c) => `${c.i}:${c.k}`)), ring = [...rung].some((k) => !this.rung.has(k));
     const urgent = news.length > 0 || acks.length > 0 || this.hpForce || ring;
-    // staf berganti keadaan terus: dikirim sendiri kalau aplikasinya barusan dibuka, atau paling sering 10 menit sekali kalau
-    // ada widget di HP. Selain itu ikut papan berikutnya.
-    const every = now - this.hpSeen < 120000 ? 30000 : shared("pixel-hq.hp-widget") ? 600000 : Infinity;
-    const watching = now - this.hpAt >= every && crewSig !== this.crewSig;
-    if (!urgent && !watching && (sig === this.hpSig || now - this.hpAt < 20000)) return;
+    // Selama aplikasinya kebuka (HP-nya lapor tiap 4 menit), kartu dan staf yang berubah langsung dikirim. ntfy.sh membatasi 250
+    // pesan sehari, jadi setelah LIVE_MAX dijarangkan, dan sisanya disimpan buat pertanyaan, kabar, dan jawaban perintah. Aplikasinya ketutup: staf ikut papan berikutnya, atau paling sering 10
+    // menit sekali kalau ada widget di HP.
+    const open = now - this.hpSeen < 300000, sent = this.hp.sentToday(now);
+    const gap = sent >= SPARE_FROM ? 300000 : !open ? 20000 : sent < LIVE_MAX ? 2500 : 30000;
+    const watching = crewSig !== this.crewSig && (open || (shared("pixel-hq.hp-widget") && now - this.hpAt >= 600000));
+    if (!urgent && ((sig === this.hpSig && !watching) || now - this.hpAt < gap)) return;
     this.hpBusy = true;
     try {
       if (await this.hp.publish(snap, now)) {
@@ -479,12 +568,14 @@ export class KanbanEngine {
     } finally { this.hpBusy = false; }
   }
   // Keadaan tiap staf buat strip di HP. `since` dihitung sejak mesin ini melihat keadaannya berganti.
-  crew(ag, now) {
+  // ran: lamanya kerja sebelum keadaan ini, mine: kerjanya buat task kanban (kabarnya udah dari kartunya).
+  crew(ag, now, claimed) {
     for (const k of this.since.keys()) if (!ag.some((a) => a.address === k)) this.since.delete(k);
     return crewOf(ag.map((a) => {
       let x = this.since.get(a.address);
-      if (x?.status !== a.status) this.since.set(a.address, x = { status: a.status, at: now });
-      return { name: staffName(a), program: a.program?.key ?? a.program?.name ?? a.app ?? "", status: String(a.status ?? "idle"), since: x.at };
+      if (x?.status !== a.status) this.since.set(a.address, x = { status: a.status, at: now, ran: x?.status === "working" ? now - x.at : 0, mine: a.status !== "working" && Boolean(x?.mine) });
+      if (claimed.has(a.address)) x.mine = true;
+      return { name: staffName(a), program: a.program?.key ?? a.program?.name ?? a.app ?? "", status: String(a.status ?? "idle"), since: x.at, addr: a.address, space: a.space_name };
     }));
   }
   hpStatus(seen) {
@@ -725,7 +816,7 @@ export class KanbanEngine {
       const ackTo = (id) => (m, ok = false) => { this.acks = [...this.acks, { id, ok, m }].slice(-10); };
       for (const c of hpOn ? this.hp.take() : []) {
         this.hpStatus(now); this.hpSeen = now;
-        if (c.c === "sync") { this.hpForce = true; if (Boolean(shared("pixel-hq.hp-widget")) !== c.w) setShared("pixel-hq.hp-widget", c.w || null); continue; }
+        if (c.c === "sync") { if (!c.q) this.hpForce = true; if (Boolean(shared("pixel-hq.hp-widget")) !== c.w) setShared("pixel-hq.hp-widget", c.w || null); continue; }
         const t = byId.get(c.i), a = t?.agent ? ag.find((x) => x.address === t.agent) : null, ack = ackTo(c.id);
         if (FRESH.includes(c.c)) {
           if ((d.imported ?? []).includes(c.id) || phoneTasks.some((x) => x.id === c.id)) continue; // dikirim ulang: udah dikerjakan
@@ -734,7 +825,34 @@ export class KanbanEngine {
         if (c.c === "baru") {
           const sp = spaceNamed(sps, c.p);
           if (!sp) { ack(`Space "${c.p}" udah gak ada`); continue; }
-          phoneTasks.push({ id: c.id, title: c.x, detail: c.d, spaceName: sp.name, model: c.m, review: c.review, worktree: c.worktree, column: c.run ? "doing" : "todo", created: now, source: "hp" });
+          let f = {};
+          if (c.y) {
+            // dari template: yang gak kelihatan di HP (cek, prioritas, batas, jadwal, agent) diambil dari template-nya
+            f = templateNamed(await this.templates(now), c.y)?.f;
+            if (!f) { ack(`Template "${c.y}" udah gak ada`); continue; }
+            f = { ...f, ...(c.run ? { atTime: undefined, repeat: undefined, spare: undefined } : {}) };
+          }
+          // staf pilihan harus ada di space itu; worktree selalu agent baru
+          const to = c.t ? ag.find((x) => x.address === c.t && x.space === sp.id) : null;
+          if (c.t && !to) { ack("Staf pilihannya udah gak ada di space itu"); continue; }
+          if (c.t || c.e || c.y) f = { ...f, app: c.e, target: to && !c.worktree ? to : null };
+          phoneTasks.push({ ...f, id: c.id, title: c.x, detail: c.l ? f.detail : c.d, spaceName: sp.name, model: c.m, review: c.review, worktree: c.worktree, column: c.run ? "doing" : "todo", created: now, source: "hp", photos: c.g });
+          continue;
+        }
+        if (c.c === "templat") {
+          const tp = templateNamed(await this.templates(now), c.x);
+          if (!tp) { ack("Template-nya udah gak ada"); continue; }
+          this.hp.publish(templateOf(tp, c.id, now), now).then(() => this.hpStatus(), () => {});
+          continue;
+        }
+        if (c.c === "staf" || c.c === "pesan" || c.c === "pilih") {
+          const w = ag.find((x) => x.address === c.i), m = machineOf({}, c.i);
+          if (!w) { ack("Stafnya udah gak ada"); continue; }
+          if (c.c === "staf") { this.staff(w, m, now).then((v) => this.hp.publish({ ...v, id: c.id }, now)).then(() => this.hpStatus(), () => {}); continue; }
+          if ((d.imported ?? []).includes(c.id)) continue; // dikirim ulang: udah dikerjakan
+          if (Math.abs(now - c.a) > STAFF_MS) { ack("Perintahnya telat lebih dari 10 menit (atau jam HP dan komputer beda), gak dijalankan"); continue; }
+          d.imported = [...(d.imported ?? []), c.id].slice(-MAX_IMPORTED); changed = true;
+          await this.answerStaff(c, w, m, now, ack);
           continue;
         }
         if (!t) { ack("Task-nya udah dihapus"); continue; }
@@ -764,6 +882,24 @@ export class KanbanEngine {
         if (r?.code !== 0) { ack(a.status === "working" ? `${name(a)} udah kerja lagi` : "Gagal kirim ke terminal staf"); continue; }
         t.answered = c.k; changed = true; note(t, `Dijawab dari HP: ${c.x.replace(/\s+/g, " ").slice(0, 80)}`); ack(`Dikirim ke ${name(a)}`, true);
       }
+
+      // foto dari HP diambil dulu, task-nya nunggu. Gagal = balik ke Antrean, biar gak dikerjakan tanpa fotonya.
+      for (const t of d.tasks) {
+        if (!t.photos || (this.photo && this.photo.id !== t.id)) continue;
+        if (!hpOn) { delete t.photos; note(t, "Foto dari HP gak keambil: HP-nya udah diputus"); changed = true; continue; }
+        if (!this.photo) {
+          const job = this.photo = { id: t.id, done: false };
+          this.fetchPhotos(t.photos).then((l) => { job.images = l; }, (e) => { job.why = String(e?.message ?? e).slice(0, 100); }).then(() => { job.done = true; });
+        }
+        if (!this.photo.done) { note(t, "Mengambil foto dari HP…"); continue; }
+        const { images, why } = this.photo;
+        this.photo = null; delete t.photos; changed = true;
+        if (images) { t.images = [...(Array.isArray(t.images) ? t.images : []), ...images]; note(t, `${images.length} foto dari HP dilampirkan`); continue; }
+        if (t.column === "doing") { t.column = "todo"; delete t.startedAt; }
+        note(t, `Foto dari HP gak keambil (${why}). Lampirkan lagi, atau KERJAKAN tanpa foto`);
+        tell({ title: "Foto dari HP gak keambil", body: `${t.title}: ${why}`, level: "warning" });
+      }
+      if (this.photo && !d.tasks.some((t) => t.id === this.photo.id)) this.photo = null;
 
       // jadwal: yang jamnya tiba pindah ke "Sedang dikerjakan"; jadwal berulang menjalankan salinannya
       let copies = 0;
@@ -820,6 +956,7 @@ export class KanbanEngine {
           continue;
         }
         if (!t.sentAt) {
+          if (t.photos) continue;
           if (t.after) {
             const dep = byId.get(t.after);
             // `resultWanted`: hasilnya belum dibaca, bisa jadi ternyata pertanyaan (lalu balik ke kolom jalan)
@@ -1184,6 +1321,11 @@ export class KanbanEngine {
 
       if (phoneTasks.length) {
         importInbox(d, phoneTasks, sps, pns, now); changed = true;
+        for (const x of phoneTasks) {
+          const t = d.tasks.find((q) => q.id === x.id);
+          if (t && x.photos?.length) t.photos = x.photos;
+          if (t && x.target?.address) { t.target = x.target.address; t.targetName = name(x.target); }
+        }
         for (const x of phoneTasks) ackTo(x.id)(x.column === "doing" ? "Task dibuat, mulai dikerjakan" : "Masuk antrean", true);
       }
 
@@ -1199,7 +1341,19 @@ export class KanbanEngine {
         checking: d.tasks.filter((x) => live(x) && (x.checking || x.checkWanted || x.reviewing)).length,
       };
       if (changed) await this.save(raw, d, before);
-      if (hpOn) { this.sendHp(d.tasks, hpCfg, now, this.crew(ag, now), sps).then(() => this.hpStatus(), () => {}); }
+      if (hpOn) {
+        const away = this.away(hpCfg.mode), crew = this.crew(ag, now, claimed), add = (n) => { this.news = [...this.news, n].slice(-10); };
+        this.staffNews(ag, now, away, (addr) => machineOf({}, addr));
+        const was = shared("pixel-hq.hp-kuota") ?? {}, q = quotaNews(await this.state(USAGE, 20000), was, usageThresholds(), now);
+        if (JSON.stringify(q.next) !== JSON.stringify(was)) setShared("pixel-hq.hp-kuota", q.next);
+        if (away) for (const n of q.news) add({ t: n.t, b: n.b ?? `Reset ${fmtClock(n.reset, now)}.`, l: n.b ? "info" : "warning" });
+        if (new Date(now).getHours() >= RECAP_HOUR && shared("pixel-hq.hp-rekap") !== dayOf(now)) {
+          setShared("pixel-hq.hp-rekap", dayOf(now));
+          const n = recapOf((await readJson(historyFile()))?.runs, (await this.state("claude-sessions.json", 20000))?.sessions, now);
+          if (n) add({ ...n, l: "info" });
+        }
+        this.sendHp(d.tasks, hpCfg, now, crew, sps).then(() => this.hpStatus(), () => {});
+      }
       return changed;
     } finally { this.busy = false; }
   }

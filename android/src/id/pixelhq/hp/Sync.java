@@ -12,6 +12,7 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -35,7 +36,7 @@ import org.json.JSONObject;
 public final class Sync extends Service {
     interface Done { void done(boolean ok, String message); }
 
-    static final String LINK = "sambungan", ASK = "nanya", NEWS = "kabar";
+    static final String LINK = "sambungan", ASK = "nanya", NEWS = "kabar", FINISHED = "selesai";
     private static final long CHECK_MS = 15 * 60000;
     static final String LATE = "Terkirim, tapi komputernya belum jawab. Mungkin Herdr lagi tutup; dikerjakan waktu dibuka lagi.";
     private static final int MAX_BODY = 4096; // batas satu pesan ntfy
@@ -47,6 +48,8 @@ public final class Sync extends Service {
     static volatile String trouble = "Menyambung…";
     /** Detail kartu yang terakhir diminta dari layar utama. */
     static JSONObject detail;
+    /** Jawaban terakhir atas permintaan isi staf atau template (pesan versi 3), dibaca di dalam Done-nya. */
+    static JSONObject reply;
     /** Layar utama yang lagi kebuka, dipanggil di MAIN tiap ada yang berubah. */
     static Runnable screen;
 
@@ -78,13 +81,15 @@ public final class Sync extends Service {
     static JSONObject hello(Context c) { return command("sync", "w", Widget.ids(c).length > 0 ? 1 : 0); }
 
     /** Kirim perintah ke komputer. `done` dipanggil di MAIN: gagal kirim, atau jawaban komputer. */
-    static void send(Context c, JSONObject cmd, Done done) {
+    static void send(Context c, JSONObject cmd, Done done) { send(c, cmd, null, done); }
+    static void send(Context c, JSONObject cmd, List<Photo> photos, Done done) {
         String code = new Store(c).code(), id = UUID.randomUUID().toString().substring(0, 13);
         if (code == null) return;
         if (done != null) WAITING.put(id, done);
         OUT.execute(() -> {
             try {
                 Crypt hp = new Crypt(Crypt.master(code), "hp");
+                if (photos != null && !photos.isEmpty()) cmd.put("g", Photo.upload(code, photos));
                 String body = hp.seal(cmd.put("id", id).toString());
                 if (body.length() > MAX_BODY) throw new IOException("kepanjangan, pendekkan dulu teksnya");
                 Relay.post(Crypt.server(code), hp.topic, body);
@@ -99,6 +104,7 @@ public final class Sync extends Service {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(ASK, "Staf nanya", NotificationManager.IMPORTANCE_HIGH));
         nm.createNotificationChannel(new NotificationChannel(NEWS, "Kabar task", NotificationManager.IMPORTANCE_DEFAULT));
+        nm.createNotificationChannel(new NotificationChannel(FINISHED, "Agent selesai", NotificationManager.IMPORTANCE_DEFAULT));
         NotificationChannel link = new NotificationChannel(LINK, "Sambungan ke komputer", NotificationManager.IMPORTANCE_MIN);
         link.setShowBadge(false);
         nm.createNotificationChannel(link);
@@ -106,6 +112,11 @@ public final class Sync extends Service {
 
     static PendingIntent openApp(Context c) {
         return PendingIntent.getActivity(c, 0, new Intent(c, Main.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+    /** Buka satu layar: "papan", "baru", "kartu/ID", atau "staf/ALAMAT". */
+    static PendingIntent openAt(Context c, String what) {
+        Intent i = new Intent(c, Main.class).setAction(Intent.ACTION_VIEW).setData(Uri.parse("pixelhq:" + Uri.encode(what)));
+        return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     @Override public IBinder onBind(Intent i) { return null; }
@@ -200,12 +211,13 @@ public final class Sync extends Service {
             String text = pc.open(m.optString("message"));
             if (text == null) return;
             JSONObject b = new JSONObject(text);
-            if (b.optInt("v") == 2) { // detail satu kartu, cuma buat yang memintanya
+            int v = b.optInt("v");
+            if (v == 2 || v == 3) { // detail satu kartu, isi satu staf, atau template: cuma buat yang memintanya
                 Done d = WAITING.remove(b.optString("id"));
-                if (d != null) { detail = b.optJSONObject("d"); d.done(true, ""); refresh(); }
+                if (d != null) { if (v == 2) detail = b.optJSONObject("d"); else reply = b.optJSONObject("d"); d.done(true, ""); refresh(); }
                 return;
             }
-            if (b.optInt("v") != 1 || b.optLong("at") < store.board().optLong("at")) return;
+            if (v != 1 || b.optLong("at") < store.board().optLong("at")) return;
             store.board(b);
             JSONArray n = b.optJSONArray("n"), acks = b.optJSONArray("r");
             // kabar dari sebelum HP ini dihubungkan, atau yang udah basi, gak dibunyikan
@@ -226,10 +238,25 @@ public final class Sync extends Service {
         Widget.draw(this);
         NotificationManager nm = getSystemService(NotificationManager.class);
         for (JSONObject n : news) {
+            // kabar satu staf ("s"): ketuk = buka terminalnya. Kabar barunya menggantikan yang lama.
+            String who = n.optString("s");
+            boolean asks = "warning".equals(n.optString("l"));
+            if (!who.isEmpty()) {
+                nm.notify(asks ? "staf-nanya" : "staf-selesai", who.hashCode(), new Notification.Builder(this, asks ? ASK : FINISHED).setSmallIcon(R.drawable.kecil).setContentTitle(n.optString("t"))
+                    .setContentText(n.optString("b")).setStyle(new Notification.BigTextStyle().bigText(n.optString("b"))).setAutoCancel(true).setContentIntent(openAt(this, "staf/" + who)).build());
+                continue;
+            }
             nm.notify("kabar", n.toString().hashCode(), new Notification.Builder(this, NEWS).setSmallIcon(R.drawable.kecil).setContentTitle(n.optString("t"))
                 .setContentText(n.optString("b")).setStyle(new Notification.BigTextStyle().bigText(n.optString("b"))).setAutoCancel(true).setContentIntent(openApp(this)).build());
         }
         news.clear();
+        JSONArray crew = store.board().optJSONArray("f");
+        for (int i = 0; crew != null && i < crew.length(); i++) {
+            JSONArray a = crew.optJSONArray(i);
+            if (a == null || a.isNull(4)) continue;
+            if (!"blocked".equals(a.optString(2))) nm.cancel("staf-nanya", a.optString(4).hashCode());
+            if ("working".equals(a.optString(2))) nm.cancel("staf-selesai", a.optString(4).hashCode());
+        }
         Set<String> rung = store.rung(), open = new HashSet<>();
         JSONArray cards = Store.cards(store.board());
         for (int i = 0; i < cards.length(); i++) {

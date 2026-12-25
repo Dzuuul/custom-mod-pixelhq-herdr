@@ -45,8 +45,8 @@ const now = Date.now();
   const sps = [{ id: "a", name: "Toko" }, { id: "b", name: "Nama yang panjang banget sampai lebih dari empat puluh huruf" }, { id: "c", name: "Toko" }];
   ok(spaceNames(sps).length === 2 && spaceNames(sps).every((n) => spaceNamed(sps, n)) && spaceNamed(sps, spaceNames(sps)[1]).id === "b", "nama space bolak-balik, walau dipotong");
   ok(json(usageOf({ session: { used: 72.6, resets: now / 1000 + 60 }, week: { used: 9, resets: 5 } }, now)).startsWith("[[73,") && usageOf({ week: { used: 9, resets: 5 } }, now) === null, "kuota yang udah reset gak ditampilkan");
-  const crew = crewOf([["Santai", "idle"], ["Kerja", "working"], ["Nanya", "blocked"], ...Array.from({ length: 9 }, (_, i) => [`x${i}`, "idle"])].map(([name, status]) => ({ name, program: "Claude", status, since: 5000 })));
-  ok(crew.length === 8 && crew[0][0] === "Nanya" && json(crew[1]) === '["Kerja","claude","working",5]', "staf yang sibuk duluan");
+  const crew = crewOf([["Santai", "idle"], ["Kerja", "working"], ["Nanya", "blocked"], ...Array.from({ length: 9 }, (_, i) => [`x${i}`, "idle"])].map(([name, status]) => ({ name, program: "Claude", status, since: 5000, addr: `t-${name}`, space: "S1" })));
+  ok(crew.length === 8 && crew[0][0] === "Nanya" && json(crew[1]) === '["Kerja","claude","working",5,"t-Kerja","S1"]', "staf yang sibuk duluan");
 }
 
 // ===== perintah =====
