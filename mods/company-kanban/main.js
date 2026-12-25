@@ -42,7 +42,7 @@ const RUNTIME = ["sentAt", "agent", "seen", "byTab", "oldPanes", "finishedAt", "
   "startedAt", "stopWanted", "stopped", "asking", "askingSince", "askedMs", "held", "noHold", "notifyDone", "cost", "tokens", "costStart", "tokStart",
   "checkWanted", "checking", "checkAt", "checkRounds", "checkOk", "checkLog", "idleAt", "fixAt", "overCost", "resultFrom", "choices", "diff", "git", "logged", "agentName", "ranModel",
   "reviewing", "reviewSkip", "reviewRounds", "reviewOk", "reviewErr", "reviewLog", "reviewCost", "mergeWanted", "merging", "mergeNext", "mergeRounds", "mergeErr", "merged", "dropWanted",
-  "answered", "fromSpare", "splitWanted", "plan", "planErr", "planCost", "prWanted", "prBusy", "prUrl", "prDraft", "prState", "prCi", "trashWanted", "trashTries", "trashed", "duelWon", "duelLost"];
+  "answered", "fromSpare", "splitWanted", "plan", "planErr", "planCost", "prWanted", "prBusy", "prUrl", "prDraft", "prState", "prCi", "trashWanted", "trashTries", "trashed", "duelWon", "duelLost", "impact", "impactWanted"];
 // Pilihan task yang boleh kosong; dibuang dulu tiap task disimpan dari form, lalu diisi lagi yang dipilih.
 const OPTIONAL = ["model", "effort", "priority", "limitMin", "limitStop", "after", "afterTitle", "target", "targetName",
   "check", "review", "app", "appName", "costMax", "carry", "worktree", "atTime", "startAt", "repeat", "runNow", "images", "spare"];
@@ -930,6 +930,8 @@ export default class Kanban extends View {
         task.checkOk ? "#a6e3a1" : CHECK_COLOR, task.checkLog, "Klik buat lihat output cek lengkap")))
       .when(Boolean(task.reviewLog), (el) => el.child(this.fold(`review-${task.id}`, task.reviewOk ? "CATATAN REVIEW" : "TEMUAN REVIEW",
         task.reviewOk ? "#a6e3a1" : CHECK_COLOR, task.reviewLog, "Klik buat lihat review lengkap")))
+      .when(Boolean(task.impact?.n), (el) => el.child(this.fold(`dampak-${task.id}`, `DAMPAK: ${task.impact.n} yang diubah dipakai di ${task.impact.uses} tempat lain`,
+        "#89dceb", task.impact.text, "Fungsi yang diubah task ini dan tempat lain yang memakainya tapi gak ikut diubah (dari peta kode graphify). Klik buat lihat semua.")))
       .when(Boolean(answerRow), (el) => el.child(answerRow))
       .when(Boolean(plan), (el) => el.child(v_flex().gap(4).p(7).bg(t.background).rounded(4)
         .child(div().text_size(9.5).font_bold().text_color("#cba6f7").child(`RENCANA DARI CLAUDE${task.planCost ? ` · $${task.planCost.toFixed(2)}` : ""}`))
@@ -1024,12 +1026,18 @@ export default class Kanban extends View {
     const t = theme(), sp = this.space(), overlay = props()?.overlay;
     const compact = !overlay;
     const pushOn = Boolean(shared("pixel-hq.push")?.url || shared("pixel-hq.hp")?.code);
+    const map = shared("pixel-hq.map"), mapErr = map === "mati" ? "" : shared("pixel-hq.map-status") || "";
     const header = h_flex().items_center().gap(6)
       .child(div().flex_1().text_size(13).font_bold().text_color("#b4befe").child(compact ? "KANBAN" : "KANBAN · TUGAS BUAT AGENT"))
       .child(this.btn("rekap", "REKAP", t.muted, () => { setShared("pixel-hq.usage-tab", "rekap"); this.closeSelf(); run("mod.open", { name: "company-usage" }); },
         "Rekap task: berapa yang kelar dan gagal, biaya, dan durasi per hari, per staf, dan per model"))
       .child(this.btn("hp", pushOn ? "HP ●" : "HP", pushOn ? "#a6e3a1" : t.muted, (cx) => { this.pushOpen = !this.pushOpen; cx.notify(); },
         "Aplikasi HP (jawab agent dari HP), dan notifikasi lewat ntfy, Discord, Slack, atau Telegram"))
+      .child(this.btn("peta", map === "mati" || mapErr ? "PETA" : map === "agent" ? "PETA ● +AGENT" : "PETA ●", map === "mati" || mapErr ? t.muted : "#89dceb", (cx) => {
+        const next = map === "mati" ? null : map === "agent" ? "mati" : "agent";
+        setShared("pixel-hq.map", next);
+        this.say({ mati: "Peta kode mati.", agent: "Prompt task sekarang ditempeli cara memakai petanya. Kalau Claude minta izin menjalankan graphify, izinkan sekali aja (jangan tanya lagi)." }[next] ?? "Peta kode nyala: DAMPAK muncul di kartu yang kelar.", cx);
+      }, `Peta kode (graphify, lokal, tanpa token): kartu yang kelar menunjukkan DAMPAK, dan REVIEW ikut memeriksanya. Klik: nyala, +AGENT (agent juga dikasih tahu cara memakai petanya), mati.${mapErr ? ` Sekarang: ${mapErr}.` : ""}`))
       .child(this.btn("ekspor", "EKSPOR", t.muted, (cx) => this.exportBoard(cx), "Simpan papan ke file JSON (buat impor lagi) dan Markdown (buat dibaca)"))
       .child(this.btn("impor", "IMPOR", t.muted, (cx) => this.importBoard(cx), "Ambil task dari file ekspor JSON. Task yang udah ada gak didobel; yang tadinya jalan masuk antrean."))
       .when(!compact, (el) => el.child(this.btn("tutup", "TUTUP (ESC)", t.muted, () => overlay && closeOverlay(overlay), "Tutup papan")));
