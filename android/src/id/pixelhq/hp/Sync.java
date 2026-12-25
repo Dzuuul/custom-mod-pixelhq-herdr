@@ -37,12 +37,16 @@ public final class Sync extends Service {
 
     static final String LINK = "sambungan", ASK = "nanya", NEWS = "kabar";
     private static final long CHECK_MS = 15 * 60000;
+    static final String LATE = "Terkirim, tapi komputernya belum jawab. Mungkin Herdr lagi tutup; dikerjakan waktu dibuka lagi.";
+    private static final int MAX_BODY = 4096; // batas satu pesan ntfy
     static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService OUT = Executors.newSingleThreadExecutor();
     private static final Map<String, Done> WAITING = new HashMap<>(); // perintah yang nunggu jawaban komputer; cuma dipakai di MAIN
 
     /** Keadaan sambungan buat ditampilkan; "" = tersambung. */
     static volatile String trouble = "Menyambung…";
+    /** Detail kartu yang terakhir diminta dari layar utama. */
+    static JSONObject detail;
     /** Layar utama yang lagi kebuka, dipanggil di MAIN tiap ada yang berubah. */
     static Runnable screen;
 
@@ -61,19 +65,30 @@ public final class Sync extends Service {
         catch (IllegalStateException e) { /* Android 12+ melarang dari latar belakang: nyambung lagi waktu aplikasinya dibuka */ }
     }
 
+    /** Satu perintah: huruf perintahnya, lalu pasangan kunci dan isi (yang null dilewati). */
+    static JSONObject command(String cmd, Object... pairs) {
+        try {
+            JSONObject o = new JSONObject().put("v", 1).put("c", cmd).put("a", System.currentTimeMillis());
+            for (int i = 0; i < pairs.length; i += 2) o.putOpt((String) pairs[i], pairs[i + 1]);
+            return o;
+        } catch (JSONException e) { throw new IllegalArgumentException(e); }
+    }
+
+    /** Minta papan terbaru, sekalian bilang ada widget di layar utama atau gak. */
+    static JSONObject hello(Context c) { return command("sync", "w", Widget.ids(c).length > 0 ? 1 : 0); }
+
     /** Kirim perintah ke komputer. `done` dipanggil di MAIN: gagal kirim, atau jawaban komputer. */
-    static void send(Context c, String cmd, String task, long k, String text, Done done) {
+    static void send(Context c, JSONObject cmd, Done done) {
         String code = new Store(c).code(), id = UUID.randomUUID().toString().substring(0, 13);
         if (code == null) return;
         if (done != null) WAITING.put(id, done);
         OUT.execute(() -> {
             try {
-                JSONObject o = new JSONObject().put("v", 1).put("id", id).put("c", cmd);
-                if (task != null) o.put("i", task).put("k", k);
-                if (text != null) o.put("x", text);
                 Crypt hp = new Crypt(Crypt.master(code), "hp");
-                Relay.post(Crypt.server(code), hp.topic, hp.seal(o.toString()));
-                MAIN.postDelayed(() -> { Done d = WAITING.remove(id); if (d != null) d.done(false, "Terkirim, tapi komputernya belum jawab. Mungkin Herdr lagi tutup; dikerjakan waktu dibuka lagi."); }, 25000);
+                String body = hp.seal(cmd.put("id", id).toString());
+                if (body.length() > MAX_BODY) throw new IOException("kepanjangan, pendekkan dulu teksnya");
+                Relay.post(Crypt.server(code), hp.topic, body);
+                MAIN.postDelayed(() -> { Done d = WAITING.remove(id); if (d != null) d.done(false, LATE); }, 25000);
             } catch (IOException | JSONException e) {
                 MAIN.post(() -> { Done d = WAITING.remove(id); if (d != null) d.done(false, "Gagal kirim: " + e.getMessage()); });
             }
@@ -185,6 +200,11 @@ public final class Sync extends Service {
             String text = pc.open(m.optString("message"));
             if (text == null) return;
             JSONObject b = new JSONObject(text);
+            if (b.optInt("v") == 2) { // detail satu kartu, cuma buat yang memintanya
+                Done d = WAITING.remove(b.optString("id"));
+                if (d != null) { detail = b.optJSONObject("d"); d.done(true, ""); refresh(); }
+                return;
+            }
             if (b.optInt("v") != 1 || b.optLong("at") < store.board().optLong("at")) return;
             store.board(b);
             JSONArray n = b.optJSONArray("n"), acks = b.optJSONArray("r");
@@ -203,6 +223,7 @@ public final class Sync extends Service {
     }
 
     private void settle() {
+        Widget.draw(this);
         NotificationManager nm = getSystemService(NotificationManager.class);
         for (JSONObject n : news) {
             nm.notify("kabar", n.toString().hashCode(), new Notification.Builder(this, NEWS).setSmallIcon(R.drawable.kecil).setContentTitle(n.optString("t"))

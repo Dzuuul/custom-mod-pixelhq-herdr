@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget layar utama. Isinya diisi Widget.java. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/semua"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+    android:background="@drawable/kotak" android:clipToOutline="true" android:paddingBottom="10dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical" android:paddingStart="14dp">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:id="@+id/jumlah" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+                android:text="Pixel HQ" android:textColor="#cdd6f4" android:textSize="14sp" android:textStyle="bold" />
+            <TextView android:id="@+id/kuota" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+                android:textColor="#a6adc8" android:textSize="11sp" />
+        </LinearLayout>
+        <TextView android:id="@+id/tambah" android:layout_width="48dp" android:layout_height="48dp" android:gravity="center" android:contentDescription="Task baru"
+            android:text="+" android:textColor="#a6e3a1" android:textSize="24sp" android:textStyle="bold" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/baris" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" />
+    <TextView android:id="@+id/kosong" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingStart="14dp" android:paddingEnd="14dp"
+        android:textColor="#a6adc8" android:textSize="13sp" />
+</LinearLayout>

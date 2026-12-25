@@ -28,6 +28,12 @@ final class Store {
     long boardAt() { return p.getLong("boardAt", 0); }
     void board(JSONObject b) { p.edit().putString("board", b.toString()).putLong("boardAt", System.currentTimeMillis()).apply(); }
 
+    boolean showStaff() { return p.getBoolean("staff", true); }
+    void showStaff(boolean on) { p.edit().putBoolean("staff", on).apply(); }
+    /** Space yang terakhir dipakai buat task baru. */
+    String space() { return p.getString("space", ""); }
+    void space(String name) { p.edit().putString("space", name).apply(); }
+
     Set<String> rung() { return new HashSet<>(p.getStringSet("rung", new HashSet<>())); }
     void rung(Set<String> s) { p.edit().putStringSet("rung", s).apply(); }
 

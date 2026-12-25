@@ -13,10 +13,11 @@ VER=$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' ../mods/company-agents/versi
 CODE=$(echo "$VER" | awk -F. '{ print $1 * 10000 + $2 * 100 + $3 }')
 [ -f "$JAR" ] || { echo "Platform android-35 gak ada di $SDK." >&2; exit 1; }
 O=$(mktemp -d); trap 'rm -rf "$O"' EXIT
-mkdir -p "$O/gen" "$O/kelas" "$O/dex" dist "$(dirname "$KEY")"
+mkdir -p "$O/assets" "$O/gen" "$O/kelas" "$O/dex" dist "$(dirname "$KEY")"
 
+sh staf/gabung.sh > "$O/assets/staf.html"
 "$BT/aapt2" compile --dir res -o "$O/res.zip"
-"$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml --java "$O/gen" --min-sdk-version 26 --target-sdk-version 34 \
+"$BT/aapt2" link -I "$JAR" -A "$O/assets" --manifest AndroidManifest.xml --java "$O/gen" --min-sdk-version 26 --target-sdk-version 34 \
   --version-code "$CODE" --version-name "$VER" -o "$O/dasar.apk" "$O/res.zip"
 javac -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$JAR:$BT/core-lambda-stubs.jar" -encoding UTF-8 -d "$O/kelas" $(find src "$O/gen" -name '*.java')
 "$BT/d8" --release --min-api 26 --lib "$JAR" --output "$O/dex" $(find "$O/kelas" -name '*.class')
