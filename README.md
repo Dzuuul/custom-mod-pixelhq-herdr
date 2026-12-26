@@ -26,6 +26,7 @@ antarmuka berbahasa Indonesia santai, papan kanban yang bisa menyuruh agent kerj
 | **Notifikasi tabrakan** (3.0): beberapa staf mengubah file yang sama di worktree berbeda, atau kerja di folder yang sama; repo di WSL juga ikut dicek | `company-agents/crew.js` |
 | **[Peta kode](#peta-kode)** (3.1) dengan graphify: kartu yang kelar menunjukkan **DAMPAK** (siapa lagi yang memakai fungsi yang diubah), dan REVIEW ikut memeriksanya | `company-status/kanban-map.js` |
 | **[Level staf dan piala](#level-staf-dan-piala)** (3.0) dari task yang kelar | `company-status/level.js`, `company-usage`, `company-agents` |
+| **[Main game](#main-game)** (3.6) di panel kiri: Tangkap Bug, Ular Tangga, dan UNO, cukup pakai mouse | `company-game`, `company-brand`, `layouts/pixel-hq.json` |
 | **Lanjutkan sesi** Claude Code lama dengan satu klik, dan cari prompt lama | `company-usage` |
 | **Menu nama folder** di header panel: salin jalur, terminal baru, buka di VS Code atau pengelola file | `company-pane/folder.js` |
 | **Notifikasi ke HP** (ntfy, Discord, Slack, Telegram) waktu task kelar, nanya balik, atau gagal, kalau jendela Herdr lagi gak kamu lihat | `company-status/kanban.js`, `company-kanban` |
@@ -420,6 +421,22 @@ Tiap task yang kelar memberi stafnya XP: 10, ditambah 5 kalau CEK lolos, 5 kalau
 benerin. Levelnya tampil di tooltip meja dan di tabel PER STAF di REKAP. Piala dipajang di jendela kantor: task pertama, 10 task
 kelar dalam sehari, 10 task lolos review berturut-turut, 20 task tanpa gagal, dan 100 task. XP ikut nama staf dan gak
 turun waktu riwayat lama dibuang.
+
+### Main game
+
+Tombol **MAIN** di bawah panel kiri (atau "Main game" di daftar perintah) membuka tiga game kecil:
+
+- **Tangkap Bug**: klik bug sebelum kabur, 30 detik. Merah 1, emas 3, dan yang ungu itu fitur (-2). Lima tangkapan
+  berturut-turut menaikkan nilai per bug.
+- **Ular Tangga**: lawan satu staf. Angka 6 jalan lagi, dan kelebihan dari 100 mundur.
+- **UNO**: lawan dua staf, 108 kartu. Sisa satu kartu wajib pencet **UNO!** sebelum lawan jalan, atau ambil 2. +2 dan +4 gak
+  bisa ditumpuk, dan +4 cuma boleh kalau kamu gak punya warna yang diminta.
+
+Semuanya cukup pakai mouse, jadi ketikan tetap masuk ke terminal. Kalau ada agent yang nunggu jawaban, namanya muncul di atas
+game (klik buat membukanya) dan Tangkap Bug otomatis dijeda. Rekor, papan, dan kartu disimpan, jadi bisa dilanjut setelah
+Herdr ditutup. Kalau sidebar diciutkan, game-nya ikut ketutup.
+
+Susunan ular dan tangga ada di `LOMPAT` (`mods/company-game/ular.js`); habis mengubahnya, jalankan `node tools/gambar-game.mjs`.
 
 ### Gambar di task
 

@@ -48,6 +48,17 @@
           ]
         },
         {
+          "id": "games",
+          "type": "block",
+          "content": {
+            "mod": "company-game"
+          },
+          "size": {
+            "px": 344
+          },
+          "hidden": true
+        },
+        {
           "id": "sidebar-footer",
           "type": "block",
           "content": {
@@ -57,7 +68,7 @@
             }
           },
           "size": {
-            "px": 62
+            "px": 91
           }
         }
       ],

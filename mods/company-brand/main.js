@@ -44,6 +44,7 @@ export default class WorkspaceChrome extends View {
     const t = theme();
     const collapsed = narrow();
     if (props()?.footer) {
+      const games = find(layout(), "games"); // gak ada di layout lama
       const row = (id, iconPath, label, action) => h_flex().id(id).relative().h(26).pl(8).pr(10).gap(7).items_center().cursor_pointer()
         .children(box(t.raised, t.chrome, t.surface))
         .font_family(MONO).font_bold().text_size(10).text_color(t.muted)
@@ -55,6 +56,10 @@ export default class WorkspaceChrome extends View {
       const ready = div().size(6).bg(t.accent);
       return v_flex().size_full().bg(t.chrome).border_t(1).border_color(t.surface).px(collapsed ? 6 : 8).pt(4).pb(4).gap(3)
         .when(collapsed, el => el.items_center())
+        .when(Boolean(games), el => el.child(row("games", "mods/company-game/main.svg", "Main", () => {
+          if (collapsed) toggleSidebar(); // game gak muat di rel
+          run(games.hidden || collapsed ? "layout.show" : "layout.hide", { id: "games" });
+        }).when(!games.hidden, el => el.text_color(t.accent))))
         .child(row("settings", "mods/company-brand/settings.svg", "Pengaturan", () => run("app.settings"))
           .when(Boolean(updates().app.ready), el => el.child(collapsed ? ready.absolute().top(3).right(4) : ready)))
         .child(row("machine", "mods/company-brand/plus.svg", "Tambah mesin", () => run("mod.open", { name: "machine-add" })));
