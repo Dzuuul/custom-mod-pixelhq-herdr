@@ -1,0 +1,5 @@
+{
+  "place": "none",
+  "title": "Main game",
+  "palette": [{ "title": "Main game: Tangkap Bug, Ular Tangga, UNO", "command": "layout.toggle", "args": { "id": "games" }, "words": "game games minigame main permainan bug ular tangga uno kartu dadu" }]
+}
