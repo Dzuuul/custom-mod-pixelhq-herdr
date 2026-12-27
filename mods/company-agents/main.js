@@ -2,12 +2,14 @@
 // A viewed done agent stays in Done until left.
 
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
+import * as fs from "fs/promises";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, settings, notify, openOverlay, closeOverlay, props, window, layout, appHome, home, exec, readTextFile, writeTextFile, nextCommand, hc, knownAgents, checking } from "herdr";
 import { figureFor, load } from "./figures.js";
 import { agentOf, speciesOf, duckWidth, duckMood, castWarm, mood, DUCK_CENTER, IDLE_SNOOZE, IDLE_URGE } from "./duck.js";
 import { scene, sceneLayout, yHorizon } from "./scene.js";
-import { MOTIVASI, urutan } from "./motivasi.js";
+import { MOTIVASI, MAKS_KALIMAT, urutan, periksa, lembar } from "./motivasi.js";
+import { mulai, berhenti, maju, sesi, sisa, ubahTarget, centang } from "./fokus.js";
 import { Editor } from "./editor.js";
 import { checkPixelHqUpdate, executePixelHqUpdate } from "./updater.js";
 import { assignNames } from "./names.js";
@@ -121,6 +123,19 @@ const folderName = (cwd) => {
   const name = path.split(/[\\/]+/).pop();
   return !name || /^([A-Za-z]:|~)$/.test(name) ? null : name[0].toUpperCase() + name.slice(1);
 };
+// Kalimat papan motivasi: buatan sendiri (dialog, shared "pixel-hq.motivasi" = { list, file }) atau bawaan.
+const mottoNow = () => { const m = shared("pixel-hq.motivasi"); return m?.list?.length && m.file ? m : { list: MOTIVASI, file: "mods/company-agents/motivasi.svg" }; };
+// Lembar gambarnya disimpan dengan nama dari isinya, karena image() mengingat gambar per nama file.
+async function drawMotto(list) {
+  const svg = lembar(list), dir = "pixel-hq-motivasi";
+  let h = 5381; for (let i = 0; i < svg.length; i++) h = ((h * 33) ^ svg.charCodeAt(i)) >>> 0;
+  const file = `${dir}/${h.toString(16)}.svg`, old = shared("pixel-hq.motivasi")?.file;
+  await fs.mkdir(`${appHome()}/${dir}`, { recursive: true }).catch(() => {});
+  if ((await readTextFile(`${appHome()}/${file}`).catch(() => null)) !== svg) await fs.writeFile(`${appHome()}/${file}`, svg);
+  setShared("pixel-hq.motivasi", { list, file });
+  if (old && old !== file) await fs.unlink(`${appHome()}/${old}`).catch(() => {});
+}
+
 // Folder tiap staf: dari statusline (label agent.cwd, satu-satunya sumber buat WSL), kalau gak ada dari pane.
 const foldersOf = (list, terms, ps) => {
   const reported = new Map(terms.map((k) => [k.address, k.labels?.["agent.cwd"]]));
@@ -364,7 +379,18 @@ export default class Agents extends View {
       this.panels = new Panels(props(), projects, cx);
       return;
     }
-    if (props()?.needsYou || props()?.workload || props()?.today) return;
+    if (props()?.today) {
+      this.goalInput = InputState.new({ placeholder: "mis. baca 1 halaman", value: shared("pixel-hq.target")?.text ?? "" });
+      this.goalInput.on("change", (_e, cx) => { const old = shared("pixel-hq.target") ?? null, t = ubahTarget(old, this.goalInput.value()); if (t !== old) setShared("pixel-hq.target", t); cx.notify(); });
+      cx.timer.every(1000, (cx) => { if (shared("pixel-hq.fokus")?.phase) cx.notify(); });
+      return;
+    }
+    if (props()?.motivasi) {
+      this.mottoInput = TextareaState.new({ rows: 14, value: mottoNow().list.join("\n") });
+      this.mottoInput.focus();
+      return;
+    }
+    if (props()?.needsYou || props()?.workload) return;
     if (props()?.sortMenu) return;
     if (props()?.figures) { this.editor = new Editor(cx); return; }
     // Figure sets come from ~/.config/herdr-app/pond-agents.json; hand edits show within seconds.
@@ -506,6 +532,9 @@ export default class Agents extends View {
     setShared("pixel-hq.history", this.history);
     // Daftar tim (proyek yang pernah dikerjakan) buat tombol TIM.
     if (!checking()) cx.timer.every(10000, (cx) => cx.spawn(async () => { await this.saveTeam().catch(() => {}); }));
+    if (!checking()) cx.timer.every(1000, (cx) => this.focusTick(cx));
+    // Lembar papan motivasi buatan sendiri digambar ulang kalau filenya hilang atau cara menggambarnya berubah.
+    if (!checking() && shared("pixel-hq.motivasi")?.list?.length) cx.spawn(async (cx) => { await drawMotto(shared("pixel-hq.motivasi").list).catch(() => setShared("pixel-hq.motivasi", null)); cx.notify(); });
     this.contextWarned = new Set();
     if (!checking()) cx.timer.every(15000, () => this.warnContext());
     if (JSON.stringify(shared("pixel-hq.today")) !== JSON.stringify(this.today)) setShared("pixel-hq.today", this.today);
@@ -589,6 +618,20 @@ export default class Agents extends View {
       ? exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", `${appHome()}/mods/company-agents/pixel-hq-notify.ps1`, "-Title", title, "-Body", body], { timeout: 15000 })
       : exec("notify-send", ["--app-name=Pixel HQ", "--", title, body], { timeout: 5000 });
     sent.catch(() => {}); // tanpa notify-send / notifikasi dimatikan: biarin
+  }
+
+  // Timer fokus: waktunya habis = kabari, lalu istirahat (sesudah fokus) atau berhenti (sesudah istirahat).
+  focusTick(cx) {
+    const r = maju(shared("pixel-hq.fokus"), Date.now(), dayKey());
+    if (!r) return;
+    setShared("pixel-hq.fokus", r.state);
+    cx.notify();
+    if (!r.event) return;
+    const [title, body] = r.event === "istirahat"
+      ? ["Waktunya istirahat 5 menit", `Sesi ke-${r.state.n} kelar. Berdiri dan minum dulu, agent tetap jalan.`]
+      : ["Istirahatnya kelar", "Siap lanjut? Klik jam dinding buat mulai fokus lagi."];
+    try { notify({ title, body, level: "success", timeout: 20000 }); } catch {}
+    if (!window().active) this.systemToast(title, body);
   }
 
   // Konteks staf hampir penuh: kasih tahu sekali, biar sempat /compact (tumpukan kertas di mejanya).
@@ -1211,7 +1254,7 @@ export default class Agents extends View {
 
   // Clickable spots over the wall, at the places sceneLayout() gives the drawing.
   sceneSpots(sz, everyone, o) {
-    const Lo = sceneLayout(sz.width, sz.height);
+    const Lo = sceneLayout(sz.width, sz.height, Boolean(o.target));
     const spot = (id, x, y, w, h, tip, act) => div().id(id).absolute().left(x).top(y).w(w).h(h).cursor_pointer().tooltip(tip)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); act(cx); });
@@ -1223,11 +1266,13 @@ export default class Agents extends View {
         () => run("space.select", { id: sp.id })));
     });
     const openToday = () => this.openToday();
-    out.push(spot("wall-clock", Lo.cx - Lo.rr, Lo.cy - Lo.rr, Lo.rr * 2, Lo.rr * 2, "Hari ini: tugas kelar, waktu kerja, lantai paling sibuk", openToday));
+    out.push(spot("wall-clock", Lo.cx - Lo.rr, Lo.cy - Lo.rr, Lo.rr * 2, Lo.rr * 2, `${o.focus ? `${o.focus.phase === "fokus" ? "Lagi fokus" : "Istirahat"}, sisa ${o.focus.left} menit` : "Hari ini"} · klik buat timer fokus, target kecil, dan statistik`, openToday));
     if (!Lo.sign && o.needYou > 0) out.push(spot("wall-badge", Lo.cx + Lo.rr - 6, Lo.cy + Lo.rr - 8, 12, 10,
       `${o.needYou} ${o.needYou > 1 ? "agents need" : "agent needs"} you · click to see who`, () => this.openNeedsYou()));
-    if (Lo.motto) out.push(spot("wall-motto", Lo.motto.x, Lo.motto.y, Lo.motto.w, Lo.motto.h, `${MOTIVASI[o.motto]} · klik buat ganti`,
+    if (Lo.motto) out.push(spot("wall-motto", Lo.motto.x, Lo.motto.y, Lo.motto.w, Lo.motto.h, `${o.motto.text} · klik buat ganti`,
       (cx) => { this.mottoShift = (this.mottoShift ?? 0) + 1; cx.notify(); }));
+    if (Lo.goal) out.push(spot("wall-goal", Lo.goal.x, Lo.goal.y, Lo.goal.w, Lo.goal.h, `Target hari ini: ${o.target.text} · klik buat ${o.target.done ? "batal centang" : "mencentang"}`,
+      (cx) => { const g = shared("pixel-hq.target"); if (g) setShared("pixel-hq.target", centang(g, dayKey())); cx.notify(); }));
     if (Lo.board) out.push(this.wallBoard(Lo.board, o, spot));
     const won = o.trophies ?? [];
     if (won.length) out.push(spot("wall-trophies", Lo.shelf.x, Lo.shelf.y - 12, won.length * 12, 14, `Piala: ${won.map((x) => x.name).join(" · ")}`, () => { setShared("pixel-hq.usage-tab", "rekap"); run("mod.open", { name: "company-usage" }); }));
@@ -1386,6 +1431,61 @@ export default class Agents extends View {
       );
   }
 
+  // Tombol lebar di popup jam dan dialog papan motivasi.
+  wideBtn(id, text, color, act, tip) {
+    return div().id(id).h(24).px(8).flex().flex_1().items_center().justify_center().cursor_pointer().border_1().border_color(`${color}88`).bg(`${color}22`)
+      .text_size(10.5).font_bold().text_color(color).tooltip(tip).on_click((_e, cx) => { act(cx); cx.notify(); }).child(text);
+  }
+  focusRow(t) {
+    const s = shared("pixel-hq.fokus"), day = dayKey(), n = sesi(s, day), on = Boolean(s?.phase), now = Date.now(), color = s?.phase === "istirahat" ? "#89b4fa" : "#a6e3a1";
+    return v_flex().gap(4).pt(6).px(10).border_t(1).border_color("#313244")
+      .child(h_flex().justify_between()
+        .child(div().text_size(9.5).font_bold().text_color(color).child(!on ? "TIMER FOKUS" : s.phase === "fokus" ? "LAGI FOKUS" : "LAGI ISTIRAHAT"))
+        .child(div().text_size(9.5).text_color(t.dim).child(n ? `${n} sesi kelar hari ini` : "25 menit fokus, 5 menit istirahat")))
+      .child(h_flex().gap(8).items_center()
+        .when(on, (el) => el.child(div().w(64).flex_none().text_size(18).font_bold().text_color(color).child(sisa(s, now))))
+        .child(on ? this.wideBtn("fokus-stop", "BERHENTI", "#f38ba8", () => setShared("pixel-hq.fokus", berhenti(shared("pixel-hq.fokus"), dayKey())), "Matikan timernya. Sesi yang belum habis gak dihitung.")
+          : this.wideBtn("fokus-mulai", "MULAI FOKUS 25 MENIT", "#a6e3a1", () => setShared("pixel-hq.fokus", mulai(shared("pixel-hq.fokus"), Date.now(), dayKey())), "Sisa waktunya tampil di jam dinding. Kalau habis, kamu dikabari buat istirahat 5 menit.")));
+  }
+  goalRow(t) {
+    const g = shared("pixel-hq.target"), done = Boolean(g?.text) && g.done === dayKey();
+    return v_flex().gap(4).pt(6).px(10)
+      .child(div().text_size(9.5).font_bold().text_color("#fab387").child("TARGET KECIL HARI INI"))
+      .child(h_flex().gap(6).items_center()
+        .child(div().id("target-centang").size(24).flex_none().flex().items_center().justify_center().border_1().border_color(done ? "#a6e3a1" : "#45475a").bg(done ? "#a6e3a133" : "#11111b").text_size(12).font_bold().text_color("#a6e3a1")
+          .when(Boolean(g?.text), (el) => el.cursor_pointer().tooltip(done ? "Batal centang" : "Centang kalau sudah. Besok kosong lagi, targetnya tetap.")
+            .on_click((_e, cx) => { setShared("pixel-hq.target", centang(shared("pixel-hq.target"), dayKey())); cx.notify(); })).child(done ? "✓" : ""))
+        .child(div().flex_1().min_w(0).h(24).px(8).flex().items_center().bg("#11111b").border_1().border_color("#45475a").child(Input.new(this.goalInput).w_full().text_size(11).text_color(t.foreground))))
+      .child(h_flex().pt(2).child(this.wideBtn("motivasi-ubah", "UBAH KALIMAT MOTIVASI", "#f9e2af", () => {
+        closeOverlay(props()?.overlay);
+        openOverlay({ mod: "company-agents", kind: "dialog", frame: "none", width: 420, height: 404, props: { motivasi: true } });
+      }, "Tulis sendiri kalimat di papan motivasi")));
+  }
+
+  // Dialog kalimat papan motivasi: satu kalimat per baris.
+  mottoView(t) {
+    const save = (list) => (cx) => cx.spawn(async (cx) => {
+      try {
+        if (list) await drawMotto(list);
+        else {
+          const old = shared("pixel-hq.motivasi")?.file;
+          setShared("pixel-hq.motivasi", null);
+          if (old) await fs.unlink(`${appHome()}/${old}`).catch(() => {});
+        }
+        closeOverlay(props()?.overlay);
+      } catch (e) { this.mottoErr = `Gagal nyimpan: ${e?.message ?? e}`; cx.notify(); }
+    });
+    const submit = (cx) => { const r = periksa(this.mottoInput.value()); this.mottoErr = r.error ?? ""; if (r.list) save(r.list)(cx); };
+    return div().relative().w(420).children(box("#45475a", "#181825", "#11111b")).child(v_flex().relative().p(12).gap(8).font_family("JetBrains Mono")
+      .child(div().text_size(11).font_bold().text_color("#f9e2af").child("PAPAN MOTIVASI"))
+      .child(div().h(30).text_size(10).text_color(this.mottoErr ? "#f38ba8" : t.muted).child(this.mottoErr || `Satu kalimat per baris, pendek saja (sekitar 5 kata). Paling banyak ${MAKS_KALIMAT} kalimat.`))
+      .child(div().px(8).py(6).bg("#11111b").border_1().border_color("#45475a").child(Textarea.new(this.mottoInput).w_full().text_size(11.5).text_color(t.foreground)))
+      .child(h_flex().gap(6)
+        .child(this.wideBtn("motivasi-bawaan", "PAKAI BAWAAN", "#a6adc8", save(null), "Kalimatmu dibuang, papan memakai daftar bawaan lagi"))
+        .child(this.wideBtn("motivasi-batal", "BATAL", "#a6adc8", () => closeOverlay(props()?.overlay), "Tutup tanpa menyimpan"))
+        .child(this.wideBtn("motivasi-simpan", "SIMPAN", "#a6e3a1", submit, "Pasang di papan"))));
+  }
+
   // The clock's summary of the day.
   todayView(t) {
     const raw = shared("pixel-hq.today");
@@ -1451,6 +1551,7 @@ export default class Agents extends View {
             .children(shownProjects.map(([name, ms]) => h_flex().justify_between().gap(8).px(10).py(2)
               .child(div().min_w(0).truncate().text_size(11.5).text_color(projectColor(name)).child(name))
               .child(div().flex_none().text_size(12).font_bold().text_color(t.foreground).child(hm(ms)))))))
+          .child(this.focusRow(t)).child(this.goalRow(t))
           .child(div().id("standup-copy").mx(10).mt(4).h(24).flex().items_center().justify_center().cursor_pointer().border_1().border_color("#89b4fa88").bg("#89b4fa22")
             .text_size(10.5).font_bold().text_color("#89b4fa").tooltip("Salin ringkasan hari kerja sebelumnya dan hari ini, siap ditempel ke chat tim")
             .on_click((_e, cx) => { cx.write_to_clipboard(standupText(d, shared("pixel-hq.history") ?? [])); this.copied = true; cx.notify(); })
@@ -1461,7 +1562,7 @@ export default class Agents extends View {
   openToday() {
     const raw = shared("pixel-hq.today");
     const rows = raw?.day === dayKey() ? Math.min(TODAY_ROWS, Object.keys(raw.byFolder ?? {}).length) : 0;
-    openOverlay({ mod: "company-agents", kind: "popup", frame: "none", width: 300, height: 248 + (rows ? 28 + rows * 22 : 0), props: { today: true } });
+    openOverlay({ mod: "company-agents", kind: "popup", frame: "none", width: 300, height: 368 + (rows ? 28 + rows * 22 : 0), props: { today: true } });
   }
 
   openNeedsYou() {
@@ -1817,6 +1918,7 @@ export default class Agents extends View {
     if (props()?.needsYou) return this.needsYou(t);
     if (props()?.workload) return this.workloadView(t);
     if (props()?.today) return this.todayView(t);
+    if (props()?.motivasi) return this.mottoView(t);
     if (props()?.team) return this.teamView(t);
     if (props()?.panel) return this.panels.render(t);
     if (this.editor) return this.editor.render(cx);
@@ -2339,6 +2441,7 @@ export default class Agents extends View {
     // The wall shows the whole company: the time of day, a building per space, who needs you, the office's load, work shipped today.
     const todayNow = this.today?.day === dayKey() ? this.today : freshDay();
     const officeLoad = everyone.reduce((n, a) => { const x = activityOf.get(a.address); return n + (x ? x.interns.length + x.jobs : 0); }, 0);
+    const motto = mottoNow(), mottoAt = urutan(now, this.mottoShift, motto.list.length), goal = shared("pixel-hq.target"), timer = shared("pixel-hq.fokus");
     const sceneOpts = {
       now: new Date(),
       spaces: spaces().map((sp) => ({ id: sp.id, name: sp.name, status: sp.status, active: sp.active })),
@@ -2346,7 +2449,9 @@ export default class Agents extends View {
       load: officeLoad,
       shipped: todayNow.shipped,
       trophies: shared("pixel-hq.levels")?.trophies ?? [],
-      motto: urutan(now, this.mottoShift),
+      motto: { file: motto.file, i: mottoAt, n: motto.list.length, text: motto.list[mottoAt] },
+      target: goal?.text ? { text: goal.text, done: goal.done === dayKey() } : null,
+      focus: timer?.phase ? { phase: timer.phase, left: Math.max(0, Math.ceil((timer.end - now) / 60000)) } : null,
       droop: blockedAll.some((a) => this.waitOf(a.address, a.status, now) >= 300000),
       board: {
         events: this.events ?? [],

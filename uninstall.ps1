@@ -272,8 +272,10 @@ if ($Purge) {
     $kb = Join-Path $Cfg $f
     if (Test-Path -LiteralPath $kb -PathType Leaf) { Remove-Item -LiteralPath $kb -Force }
   }
-  $kbImg = Join-Path $Cfg 'pixel-hq-kanban-img'
-  if (Test-Path -LiteralPath $kbImg) { Remove-Item -LiteralPath $kbImg -Recurse -Force }
+  foreach ($d in 'pixel-hq-kanban-img', 'pixel-hq-motivasi') {
+    $dir = Join-Path $Cfg $d
+    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+  }
   if (Test-Path -LiteralPath $state) { Remove-Item -LiteralPath $state -Recurse -Force }
   Write-Host 'Data kanban (papan, rekap, template) dan riwayat usage dihapus'
 } else {

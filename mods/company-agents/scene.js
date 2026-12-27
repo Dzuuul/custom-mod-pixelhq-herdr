@@ -1,7 +1,7 @@
 // A pixel-art office at night, seen from the front: a slate wall with a city window, a motivation board and a server rack in the corner, a filing cabinet and a water cooler,
 // a tiled floor lit by the windows. Everything snaps to a 4px grid and is built from rectangles; lights twinkle with native .loop().
 import { div, image } from "gpui-kit";
-import { MOTIVASI, PETAK } from "./motivasi.js";
+import { PETAK } from "./motivasi.js";
 
 const U = 4;
 const snap = (v) => Math.round(v / U) * U;
@@ -147,7 +147,7 @@ export function phaseOf(date) {
 }
 
 // Where everything on the wall is, shared by the drawing and by the clickable spots over it (main.js).
-export function sceneLayout(W, H) {
+export function sceneLayout(W, H, target = false) {
   W = snap(W); H = snap(H);
   const yH = yHorizon(H), base = yH - 8;
   const rackW = Math.max(64, Math.min(110, snap(W * 0.27))), rackX = W - rackW - 10;
@@ -159,8 +159,11 @@ export function sceneLayout(W, H) {
   const winY = snap(yH * 0.1), winH = snap(yH * 0.58);
   const wins = [{ x: x0, y: winY, w: snap(wA), h: winH, seed: 1 }];
   // The motivation board hangs right of the clock, centred beside the window and never larger than its sheet; a narrow office has no room for it.
-  const mk = Math.min(1, wB / PETAK.w, winH / PETAK.h), mw = Math.round(PETAK.w * mk), mh = Math.round(PETAK.h * mk);
-  const motto = two ? { x: x0 + wA + gap + Math.floor((wB - mw) / 2), y: winY + Math.floor((winH - mh) / 2), w: mw, h: mh } : null;
+  const mk = Math.min(1, wB / PETAK.w, winH / PETAK.h);
+  // Today's small target is a strip under the board: the board moves up for it, and shrinks when the wall is low.
+  const strip = two && target && winH >= 64, mk2 = strip ? Math.min(mk, (winH - 20) / PETAK.h) : mk, w2 = Math.round(PETAK.w * mk2), h2 = Math.round(PETAK.h * mk2);
+  const motto = two ? { x: x0 + wA + gap + Math.floor((wB - w2) / 2), y: winY + Math.floor((winH - h2 - (strip ? 20 : 0)) / 2), w: w2, h: h2 } : null;
+  const sw = Math.min(wB, 132), goal = strip ? { x: x0 + wA + gap + Math.floor((wB - sw) / 2), y: motto.y + h2 + 7, w: sw, h: 13 } : null;
   const buildings = wins.flatMap((wn) => {
     const bw = snap(wn.w / 6);
     return Array.from({ length: 6 }, (_, i) => {
@@ -174,15 +177,16 @@ export function sceneLayout(W, H) {
   // The board: a dot-matrix strip on the wall under the windows, between the plant and the water cooler, when there is room.
   const sill = winY + winH + 4, bx = x0 - 2, bw = cw - 8 - bx, bh = 16;
   const board = base - sill >= 30 && bw >= 96 ? { x: bx, y: snap(sill + Math.max(6, (base - sill - bh) / 2 - 4)), w: bw, h: bh } : null;
-  return { W, H, yH, base, rackX, rackW, rackCab, rackTop, cw, wins, buildings, two, cx, cy: 26, rr, sign, board, motto, shelf: { x: x0 + 2, y: sill },
+  return { W, H, yH, base, rackX, rackW, rackCab, rackTop, cw, wins, buildings, two, cx, cy: 26, rr, sign, board, motto, goal, shelf: { x: x0 + 2, y: sill },
     cooler: { x: cw, y: base - 54, w: 20, h: 54 }, plant: { x: 0, y: base - 84, w: 36, h: 84 } };
 }
 
-// opts: { music, now (Date), spaces: [{ id, name, status, active }], needYou, load, shipped, droop, motto (index in MOTIVASI) }.
+// opts: { music, now (Date), spaces: [{ id, name, status, active }], needYou, load, shipped, droop, motto: { file, i, n } (the sheet and the note shown),
+// target: { text, done }, focus: { phase, left } }.
 // A boolean is the old signature (music playing).
 export function scene(W, H, opts = {}) {
   if (typeof opts === "boolean") opts = { music: opts };
-  const Lo = sceneLayout(W, H);
+  const Lo = sceneLayout(W, H, Boolean(opts.target));
   ({ W, H } = Lo);
   const { yH, base, wins, buildings, cx, cy, rr } = Lo;
   const now = opts.now ?? new Date();
@@ -237,12 +241,19 @@ export function scene(W, H, opts = {}) {
     L.push(r(x, y - 11, 8, 6, tr.color), r(x + 3, y - 5, 2, 3, tr.color), r(x + 1, y - 2, 6, 2, "#7f5f2a"), r(x + 1, y - 10, 2, 3, "#ffffff88"));
   });
 
-  // The motivation board: cork in a wooden frame, with one note cut from the sheet motivasi.svg.
-  if (Lo.motto) {
+  // The motivation board: cork in a wooden frame, with one note cut from the sheet.
+  if (Lo.motto && opts.motto) {
     const { x, y, w, h } = Lo.motto;
     L.push(r(x - 4, y - 4, w + 8, h + 8, "#3b2616"), r(x - 4, y - 4, w + 8, 2, "#a06c48"), r(x - 2, y - 2, w + 4, h + 4, "#7a5033"), r(x, y, w, h, "#a87b4f"), r(x, y, w, 2, "#5e4128"));
     L.push(div().absolute().left(x).top(y).w(w).h(h).overflow_hidden()
-      .child(image("mods/company-agents/motivasi.svg").absolute().left(0).top(-(opts.motto ?? 0) * h).w(w).h(h * MOTIVASI.length)));
+      .child(image(opts.motto.file).absolute().left(0).top(-opts.motto.i * h).w(w).h(h * opts.motto.n)));
+  }
+  // Today's small target: a paper strip with a box to tick.
+  if (Lo.goal) {
+    const { x, y, w, h } = Lo.goal, done = Boolean(opts.target.done);
+    L.push(r(x - 2, y - 2, w + 4, h + 4, "#3b2616"), r(x, y, w, h, done ? "#bfe8c4" : "#f1e3bd"), r(x + 3, y + 3, 7, 7, "#2a2238"), r(x + 4, y + 4, 5, 5, done ? "#3a8247" : "#fff8e1"));
+    if (done) L.push(r(x + 5, y + 6, 1, 2, "#ffffff"), r(x + 6, y + 7, 1, 1, "#ffffff"), r(x + 7, y + 5, 1, 2, "#ffffff"));
+    L.push(div().absolute().left(x + 13).top(y).w(w - 15).h(h).flex().items_center().overflow_hidden().child(div().w_full().truncate().font_family("JetBrains Mono").font_bold().text_size(7.5).text_color(done ? "#2f6e3b" : "#2a2238").child(opts.target.text)));
   }
 
   // The clock between the window and the motivation board shows the time: an hour and a minute hand drawn in 2px steps.
@@ -252,7 +263,11 @@ export function scene(W, H, opts = {}) {
     return o;
   };
   const mins = now.getMinutes(), hrs = (now.getHours() % 12) + mins / 60;
-  L.push(...ellipse(cx, cy, rr, rr, "#8e94b2"), ...ellipse(cx, cy, rr - 4, rr - 4, "#d8dcee"),
+  // While a focus timer runs the rim is green (focus) or blue (break), with the minutes left under it unless the sign is there.
+  const F = opts.focus, rim = !F ? "#8e94b2" : F.phase === "fokus" ? "#a6e3a1" : "#89b4fa";
+  if (F && !(Lo.sign && (opts.needYou ?? 0) > 0)) L.push(r(cx - 14, cy + rr + 3, 28, 11, "#11111b"),
+    div().absolute().left(cx - 14).top(cy + rr + 3).w(28).h(11).flex().items_center().justify_center().font_family("JetBrains Mono").font_bold().text_size(7.5).text_color(rim).child(`${F.left}M`));
+  L.push(...ellipse(cx, cy, rr, rr, rim), ...ellipse(cx, cy, rr - 4, rr - 4, "#d8dcee"),
     ...hand(rr - 5, (mins / 60) * 2 * Math.PI, "#2a2d44", 2), ...hand(Math.max(3, rr - 8), (hrs / 12) * 2 * Math.PI, "#2a2d44", 3), r(cx - 2, cy - 2, 4, 4, "#c0424e"));
 
   // The sign under the clock: how many agents need you (red, blinking). Nothing when nobody does; the board has the rest.

@@ -74,7 +74,7 @@ public final class Main extends Ui {
     private String openId, detailShown;
     private boolean wantDetail; // diminta ke komputer begitu layarnya kebuka
     // task baru
-    private String draftTitle = "", draftText = "", draftModel = "";
+    private String draftText = "", draftModel = "";
     private boolean draftReview, draftWorktree;
     private String draftSpace = "", draftTemplate = "", draftAgent = ""; // agent: "", "t:ALAMAT" (staf itu), atau "e:KUNCI" (agent baru)
     private boolean draftKeep; // detail template-nya gak muat di sini: komputer memakai yang aslinya
@@ -121,11 +121,7 @@ public final class Main extends Ui {
         CharSequence body = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
         String s = body == null ? "" : body.toString().trim(), subject = i.getStringExtra(Intent.EXTRA_SUBJECT);
         if (s.isEmpty()) return;
-        if (draftTitle.isEmpty()) {
-            String first = subject == null || subject.trim().isEmpty() ? s.split("\n", 2)[0].trim() : subject.trim();
-            draftTitle = first.length() > 100 ? first.substring(0, first.offsetByCodePoints(0, Math.min(99, first.codePointCount(0, first.length())))) + "…" : first;
-            if (s.equals(draftTitle)) s = "";
-        }
+        if (draftText.isEmpty() && subject != null && !subject.trim().isEmpty() && !s.startsWith(subject.trim())) s = subject.trim() + "\n" + s;
         draftText = draftText.isEmpty() ? s : draftText + "\n\n" + s;
         page = NEW;
     }
@@ -940,9 +936,8 @@ public final class Main extends Ui {
             if (!name.equals(draftTemplate)) return;
             if (!ok) { draftTemplate = ""; toast(m, true); if (page == NEW) route(); return; }
             JSONObject d = Sync.reply;
-            draftTitle = d.optString("x");
-            draftText = d.optString("d");
             draftKeep = d.optInt("l") == 1;
+            draftText = (d.optString("x") + "\n" + d.optString("d")).trim();
             draftModel = d.optString("m");
             draftAgent = d.optString("e").isEmpty() ? "" : "e:" + d.optString("e");
             draftReview = d.optString("f").contains("r");
@@ -991,15 +986,13 @@ public final class Main extends Ui {
             v.addView(gap(chips(names, at, GREEN, i -> pickTemplate(i == 0 ? "" : names[i])), 6));
             if (at > 0) v.addView(gap(text("Cek, prioritas, batas, dan jadwal dari template-nya ikut dipakai.", 13, DIM), 6));
         }
-        EditText title = prose("Judul, misalnya: Benerin tombol simpan", 3), detail = prose(draftKeep ? "Detail template-nya panjang, dipakai utuh. Isi di sini cuma kalau mau menggantinya." : "Detail (boleh kosong)", 12);
-        detail.setMinLines(4);
-        detail.setGravity(Gravity.TOP);
-        title.setText(draftTitle);
-        detail.setText(draftText);
-        title.addTextChangedListener(new Typed(s -> draftTitle = s));
-        detail.addTextChangedListener(new Typed(s -> draftText = s));
-        v.addView(gap(title, 10));
-        v.addView(gap(detail, 8));
+        EditText task = prose("Tulis task buat agent (baris pertama = judul)", 14);
+        task.setMinLines(5);
+        task.setGravity(Gravity.TOP);
+        task.setText(draftText);
+        task.addTextChangedListener(new Typed(s -> draftText = s));
+        v.addView(gap(task, 10));
+        if (draftKeep) v.addView(gap(text("Detail template-nya panjang, dipakai utuh. Tulis baris kedua cuma kalau mau menggantinya.", 13, DIM), 6));
         v.addView(gap(text("Space", 13, DIM), 14));
         LinearLayout agents = column();
         v.addView(gap(chips(spaces, chosen[0], BLUE, i -> { chosen[0] = i; draftSpace = spaces[i]; if (pc33()) drawAgents(agents, spaces[i]); }), 6));
@@ -1043,17 +1036,18 @@ public final class Main extends Ui {
         LinearLayout go = row();
         for (boolean run : new boolean[] {false, true}) {
             share(go, button(run ? "KERJAKAN ▶" : "MASUK ANTREAN", run ? AMBER : BLUE, x -> {
-                String t = draftTitle.trim(), space = spaces[chosen[0]];
-                if (t.isEmpty()) { title.setError("Judulnya belum diisi"); title.requestFocus(); return; }
+                String[] t = Split.task(draftText, draftKeep);
+                String space = spaces[chosen[0]];
+                if (t[0].isEmpty()) { task.setError("Task-nya belum diisi"); task.requestFocus(); return; }
                 store.space(space);
                 boolean staffPick = draftAgent.startsWith("t:");
                 if (staffPick && draftWorktree) { toast("WORKTREE selalu dikerjakan agent baru. Pilih Otomatis, atau matikan WORKTREE.", true); return; }
                 String agent = draftAgent.isEmpty() ? null : draftAgent.substring(2);
                 List<Photo> photos = new ArrayList<>(draftPhotos);
-                JSONObject c = Sync.command("baru", "t", staffPick ? agent : null, "e", staffPick ? null : agent, "y", draftTemplate.isEmpty() ? null : draftTemplate, "l", draftKeep && draftText.trim().isEmpty() ? 1 : null, "x", t, "d", draftText.trim(), "p", space, "m", draftModel, "f", (run ? "k" : "") + (draftReview ? "r" : "") + (draftWorktree ? "w" : ""));
+                JSONObject c = Sync.command("baru", "t", staffPick ? agent : null, "e", staffPick ? null : agent, "y", draftTemplate.isEmpty() ? null : draftTemplate, "l", draftKeep && t[1].isEmpty() ? 1 : null, "x", t[0], "d", t[1], "p", space, "m", draftModel, "f", (run ? "k" : "") + (draftReview ? "r" : "") + (draftWorktree ? "w" : ""));
                 guard(() -> send(x, c, photos, (ok, msg) -> {
                     if (!ok && !Sync.LATE.equals(msg)) return; // yang belum dijawab komputer tetap masuk nanti, jadi jangan dikirim dua kali
-                    draftTitle = draftText = draftTemplate = draftAgent = "";
+                    draftText = draftTemplate = draftAgent = "";
                     draftKeep = false;
                     draftPhotos.clear();
                     tab = run ? DOING : TODO;
