@@ -208,7 +208,7 @@ export default class Kanban extends View {
     load(cx);
     this.loadTemplates(cx);
     this.loadAgents(cx);
-    cx.timer.every(2000, (cx) => { if (this.msg && Date.now() - this.msgAt > 8000) { this.msg = ""; cx.notify(); } if (shared("pixel-hq.power")) cx.notify(); load(cx); this.loadAgents(cx); });
+    cx.timer.every(2000, (cx) => { if (this.msg && Date.now() - this.msgAt > 8000) { this.msg = ""; cx.notify(); } if (shared("pixel-hq.power") || shared("pixel-hq.note")) cx.notify(); load(cx); this.loadAgents(cx); });
     this.text = TextareaState.new({ placeholder: "Tulis task buat agent (baris pertama = judul)" });
     this.text.set_auto_grow(2, 8);
     this.check = InputState.new({ placeholder: "Cek setelah kelar, mis. npm test" });
@@ -1038,18 +1038,20 @@ export default class Kanban extends View {
       .child(help);
   }
 
-  // KALAU SEMUA KELAR: pilihan hibernate/shutdown. Dijalankan mesin kanban (company-status), di sini cuma pilihan dan hitung mundurnya.
+  // KALAU SEMUA KELAR: pilihan simpan catatan dan hibernate/shutdown. Dijalankan mesin kanban (company-status), di sini cuma pilihan dan hitung mundurnya.
   powerRow() {
-    const t = theme(), kind = shared("pixel-hq.power") ?? null, st = shared("pixel-hq.power-status");
+    const t = theme(), kind = shared("pixel-hq.power") ?? null, st = shared("pixel-hq.power-status"), note = Boolean(shared("pixel-hq.note")), on = Boolean(kind || note);
     const label = { hibernate: "HIBERNATE", shutdown: "SHUTDOWN" }[kind];
     const later = kind ? this.tasks.filter((x) => x.column === "todo" && (x.startAt || x.spare)).length : 0;
-    const left = kind && st?.at ? Math.max(0, Math.ceil((st.at - Date.now()) / 1000)) : null;
-    const info = !kind ? "" : left != null ? `${label} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} lagi` : st?.wait ? `Nunggu: ${st.wait}` : "Sebentar…";
-    const set = (v) => (cx) => { setShared("pixel-hq.power", v); setShared("pixel-hq.power-status", null); cx.notify(); };
+    const left = on && st?.at ? Math.max(0, Math.ceil((st.at - Date.now()) / 1000)) : null;
+    const info = !on ? "" : left != null ? `${note ? "SIMPAN CATATAN" : label} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} lagi` : st?.wait ? `Nunggu: ${st.wait}` : "Sebentar…";
+    const set = (key, v) => (cx) => { setShared(key, v); setShared("pixel-hq.power-status", null); cx.notify(); };
     return h_flex().gap(6).items_center().flex_wrap()
-      .child(this.btn("daya", `KALAU SEMUA KELAR: ${label ?? "biarin nyala"} ▾`, kind ? "#fab387" : t.muted, set({ hibernate: "shutdown", shutdown: null }[kind] ?? (kind ? null : "hibernate")),
+      .child(this.btn("daya", `KALAU SEMUA KELAR: ${label ?? "biarin nyala"} ▾`, kind ? "#fab387" : t.muted, set("pixel-hq.power", { hibernate: "shutdown", shutdown: null }[kind] ?? (kind ? null : "hibernate")),
         "Sesudah semua agent dan task kelar: hibernate (sesi tetap ada) atau shutdown (program ditutup). Ada hitung mundur 2 menit, sekali jalan, dan balik mati kalau Herdr ditutup. Klik buat ganti."))
-      .when(Boolean(kind), (el) => el.child(this.btn("daya-batal", "BATAL", "#f38ba8", set(null), "Komputer dibiarkan nyala"))
+      .child(this.btn("daya-catat", `SIMPAN CATATAN: ${note ? "ya" : "gak"} ▾`, note ? "#a6e3a1" : t.muted, set("pixel-hq.note", note ? null : true),
+        "Sesudah semua kelar, tiap staf yang tadi kerja disuruh nyimpen catatan sesinya, supaya bisa dilanjutkan walau komputer pernah dimatikan. Kalau hibernate/shutdown juga dipilih, itu baru jalan sesudah catatannya tersimpan. Sekali jalan."))
+      .when(on, (el) => el.child(this.btn("daya-batal", "BATAL", "#f38ba8", (cx) => { setShared("pixel-hq.note", null); set("pixel-hq.power", null)(cx); }, "Gak nyimpen catatan, komputer dibiarkan nyala"))
         .child(div().text_size(10.5).text_color(left != null ? "#fab387" : t.dim).child(info)))
       .when(later > 0, (el) => el.child(div().text_size(10).text_color("#f9b84a").child(`${later} task terjadwal/sisa kuota gak jalan selama komputer mati`)));
   }

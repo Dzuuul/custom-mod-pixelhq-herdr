@@ -19,7 +19,7 @@
 // Versi 3.4: hentikan agent mana pun dan lihat perubahan kode dari HP.
 // Versi 3.3: jawab agent mana pun dari HP (hp-staf.js), kabar kuota, rekap harian, template, dan foto dari HP.
 import { agents, terminals, spaces, panes, shared, setShared, hc, run, exec, window, home, appHome, readTextFile, writeTextFile, notify, knownAgents } from "herdr";
-import { POWER, powerBusy, powerStep, powerCommand } from "./power.js";
+import { POWER, NOTE_LIMIT_MS, NOTE_PROMPT, powerBusy, powerStep, powerCommand } from "./power.js";
 import * as fs from "fs/promises";
 import { readState } from "./state.js";
 import { opts, makeWorktree, gitStart, gitDiff, diffFiles, diffOf, mergeWorktree, dropWorktree, discardWorktree, firstRepo, openPr, prState } from "./kanban-git.js";
@@ -712,7 +712,7 @@ export class KanbanEngine {
         // sekali waktu Herdr dibuka: level dari riwayat yang udah ada (riwayat versi lama dihitung dari isinya)
         this.scored = true;
         // pilihan hibernate/shutdown gak pernah terbawa dari Herdr yang dibuka sebelumnya
-        try { if (shared("pixel-hq.power")) setShared("pixel-hq.power", null); setShared("pixel-hq.power-status", null); } catch {}
+        try { for (const k of ["pixel-hq.power", "pixel-hq.note"]) if (shared(k)) setShared(k, null); setShared("pixel-hq.power-status", null); } catch {}
         const h = await readJson(historyFile());
         if (h) { const x = addHistory(h, [], Date.now()); this.showLevels(x.score, x.score.trophies); }
       }
@@ -1444,7 +1444,7 @@ export class KanbanEngine {
         checking: d.tasks.filter((x) => live(x) && (x.checking || x.checkWanted || x.reviewing)).length,
       };
       if (changed) await this.save(raw, d, before);
-      this.powerTick(d.tasks, ag, now, tell);
+      await this.powerTick(d.tasks, ag, now, tell, (addr) => machineOf({}, addr));
       if (hpOn) {
         const away = this.away(hpCfg.mode), crew = this.crew(ag, now, claimed), add = (n) => { this.news = [...this.news, n].slice(-10); };
         this.staffNews(ag, now, away, (addr) => machineOf({}, addr));
@@ -1462,21 +1462,65 @@ export class KanbanEngine {
     } finally { this.busy = false; }
   }
 
-  // KALAU SEMUA KELAR: hibernate/shutdown sesudah semuanya sepi selama GRACE_MS. Sekali jalan, lalu mati sendiri.
-  powerTick(tasks, ag, now, tell) {
-    let kind = null;
-    try { kind = shared("pixel-hq.power"); } catch {}
-    const p = this.power = powerStep(this.power, kind, now, kind ? powerBusy(tasks, ag) : "");
-    const status = p && !p.fire ? (p.wait ? { wait: p.wait } : { at: p.at }) : null;
-    try { if (JSON.stringify(shared("pixel-hq.power-status") ?? null) !== JSON.stringify(status)) setShared("pixel-hq.power-status", status); } catch {}
+  // KALAU SEMUA KELAR: sesudah semuanya sepi selama GRACE_MS, staf yang tadi kerja disuruh nyimpen catatan (kalau
+  // dipilih), lalu hibernate/shutdown (kalau dipilih). Sekali jalan, lalu mati sendiri.
+  async powerTick(tasks, ag, now, tell, machine) {
+    let kind = null, note = false;
+    try { kind = shared("pixel-hq.power"); note = Boolean(shared("pixel-hq.note")); } catch {}
+    const publish = (status) => { try { if (JSON.stringify(shared("pixel-hq.power-status") ?? null) !== JSON.stringify(status)) setShared("pixel-hq.power-status", status); } catch {} };
+    this.worked ??= new Set();
+    if (this.saving && !note) this.saving = null; // dibatalkan
+    if (this.saving) return publish(await this.noteTick(ag, now, tell, machine));
+    // kerja karena disuruh nyatet gak dihitung (kita gak sampai sini selama itu), jadi gak disuruh nyatet terus-terusan
+    for (const a of ag) if (a.status === "working") this.worked.add(a.address);
+    const staff = note ? ag.filter((a) => this.worked.has(a.address)) : [];
+    const step = POWER[kind] ? kind : note ? "note" : null;
+    let busy = step ? powerBusy(tasks, ag) : "";
+    if (step === "note" && !busy && !staff.length) busy = "belum ada staf yang kerja";
+    const p = this.power = powerStep(this.power, step, now, busy);
+    publish(p && !p.fire ? (p.wait ? { wait: p.wait } : { at: p.at }) : null);
     if (!p) return;
-    if (p.started) tell({ title: `Semua kelar: ${POWER[kind]} 2 menit lagi`, body: "Batalkan lewat tombol BATAL di papan kanban.", level: "warning", timeout: 110000 });
+    if (p.started) tell({ title: `Semua kelar: ${POWER[step] ?? "simpan catatan"} 2 menit lagi`, body: "Batalkan lewat tombol BATAL di papan kanban.", level: "warning", timeout: 110000 });
     if (!p.fire) return;
-    setShared("pixel-hq.power", null); // dimatikan dulu: sesudah bangun dari hibernate gak boleh jalan lagi
     this.power = null;
+    if (staff.length) {
+      this.saving = { at: now, left: new Map(staff.map((a) => [a.address, false])) };
+      for (const a of staff) {
+        const r = await hc(["send", a.address, NOTE_PROMPT]).catch(() => null);
+        if (r?.code !== 0) return publish(this.noteFail(tell, `Gak bisa ngirim ke ${staffName(a)}`));
+      }
+      return publish({ wait: `${staff.length} staf lagi nyimpen catatan` });
+    }
+    setShared("pixel-hq.note", null);
+    setShared("pixel-hq.power", null); // dimatikan dulu: sesudah bangun dari hibernate gak boleh jalan lagi
     const [cmd, args] = powerCommand(kind, window()?.platform);
     const failed = (why) => tell({ title: `${POWER[kind]} gagal`, body: why || "perintahnya ditolak sistem", level: "error", timeout: 60000 });
     exec(cmd, args, { timeout: 60000 }).then((r) => { if (r.code !== 0) failed(String(r.stderr || r.stdout || "").trim().split("\n").pop().slice(0, 160)); }, (e) => failed(String(e?.message ?? e)));
+  }
+
+  // Nunggu semua staf selesai nyatet: sempat kerja lalu berhenti, atau (Claude) ada balasan baru.
+  async noteTick(ag, now, tell, machine) {
+    const { at, left } = this.saving;
+    for (const [addr, started] of left) {
+      const a = ag.find((x) => x.address === addr);
+      if (!a) return this.noteFail(tell, "Terminal staf ketutup sebelum selesai nyatet");
+      if (a.status === "working" || a.status === "blocked") { left.set(addr, true); continue; }
+      const j = !started && isClaude(a) ? await this.state(lastOf(addr), 10000, machine(addr)) : null;
+      if (started || j?.at * 1000 >= at) left.delete(addr);
+    }
+    if (left.size) return now - at > NOTE_LIMIT_MS ? this.noteFail(tell, "Staf belum selesai nyatet setelah 10 menit") : { wait: `${left.size} staf lagi nyimpen catatan` };
+    this.saving = null; this.worked.clear();
+    setShared("pixel-hq.note", null);
+    tell({ title: "Catatan sesi tersimpan", body: "Semua staf yang tadi kerja udah nyatet.", level: "info" });
+    return null;
+  }
+
+  // Catatan gagal: komputer jangan dimatikan.
+  noteFail(tell, why) {
+    this.saving = null; this.power = null;
+    setShared("pixel-hq.note", null); setShared("pixel-hq.power", null);
+    tell({ title: "Simpan catatan gagal", body: `${why}. Komputer dibiarkan nyala.`, level: "error", timeout: 60000 });
+    return null;
   }
 
   // Simpan hasil satu putaran. Kalau file udah diubah dialog kanban sejak dibaca (writeTextFile menolak),
