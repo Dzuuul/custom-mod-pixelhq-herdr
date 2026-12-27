@@ -188,10 +188,11 @@ Di tiap kartu: **▲ ▼** mengubah urutan (di antara kartu dengan prioritas sam
   Kartunya juga menampilkan ringkasannya, mis. `± 3 file +120 −14 · 1 file baru`.
 
 **PERLU JAWABAN** (pink): kalau baris terakhir balasan agent berupa pertanyaan ("Mau pakai A atau B?"), kartunya
-gak dipindah ke Selesai. Kartu tetap di "Sedang dikerjakan", pertanyaannya tampil di kartu, dan muncul notifikasi.
+gak dipindah ke Selesai. Kartu tetap di "Sedang dikerjakan", pertanyaannya aja yang tampil di kartu
+(klik buat lihat balasan lengkapnya), dan muncul notifikasi.
 **Jawab langsung dari kartu**: ketik di kotak jawabannya lalu Enter (atau **KIRIM ▸**), sama kayak ngetik di terminalnya.
 Kalau pertanyaannya punya pilihan, tombolnya muncul di atas kotak itu: pilihan bernomor ("1. … 2. …"), "A atau B?",
-atau **Ya, lanjut** / **Gak usah** buat pertanyaan ya/gak. Buat jawaban panjang, **TERMINAL ▸** membuka terminalnya.
+atau **Ya, lanjut** / **Gak usah** buat pertanyaan ya/gak, atau **Pakai saranmu aja** kalau yang diminta isian ("berapa batasnya?"). Buat jawaban panjang, **TERMINAL ▸** membuka terminalnya.
 Setelah kamu jawab, mesin lanjut memantau seperti biasa. Kalau pertanyaannya cuma basa-basi ("Ada lagi yang bisa
 dibantu?"), klik **KELAR ✓**. Selama nunggu jawaban, task yang menunggu task ini ikut nunggu, staf itu gak dikasih
 task lain, dan model/effort-nya belum dikembalikan.
