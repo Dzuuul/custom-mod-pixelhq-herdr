@@ -19,6 +19,11 @@ public final class Tes {
         ok(m != null && m[1] == 17 && m[15] == (byte) 255, "kode hubung dari JS terbaca");
         Crypt pc = new Crypt(m, "pc"), hp = new Crypt(m, "hp");
         ok(pc.topic.equals(a[1]) && hp.topic.equals(a[2]), "topik sama dengan JS");
+        String tanya = "Bagaimana cara mengatasi rasa jenuh dan overthinking soal ekonomi di masa depan?", cerita = "Saya sudah beli banyak buku, tapi baru satu yang dibaca.";
+        String[][] cases = {{"  Benerin tombol ", "Benerin tombol", ""}, {"Judul\n\nisi 1\n  isi 2\n", "Judul", "isi 1\n  isi 2"}, {"", "", ""}, {"Cek dulu. Lalu perbaiki.", "Cek dulu. Lalu perbaiki.", ""},
+            {tanya + " " + cerita, tanya, cerita}, {tanya + " " + cerita + "\nlagi", tanya, cerita + "\nlagi"}, {"a".repeat(300), "a".repeat(99) + "…", "a".repeat(300)}};
+        for (String[] c : cases) { String[] t = Split.task(c[0], false); ok(t[0].equals(c[1]) && t[1].equals(c[2]), "pecah task: " + c[0] + " -> " + t[0] + " | " + t[1]); }
+        ok(Split.task(tanya + " " + cerita, true)[1].isEmpty(), "template panjang: detailnya gak keganti");
         String text = "halo é 🚀 " + "x".repeat(60);
         byte[] nonce = new byte[16];
         for (int i = 0; i < 16; i++) nonce[i] = (byte) (255 - i);

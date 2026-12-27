@@ -324,7 +324,7 @@ Sejak 3.2 (komputer dan aplikasinya sama-sama 3.2):
 
 - **Tiga tab**: Antrean, Dikerjakan, Selesai. Tombolnya ikut keadaan kartu: **KERJAKAN**, **ULANGI**, **GABUNG**, **BUAT PR**. **HAPUS**
   ada di detail kartu yang masih di Antrean.
-- **+ TASK BARU**: judul, detail, space, model, REVIEW, dan WORKTREE. Teks dari aplikasi lain juga bisa jadi task: **Bagikan → Task Pixel HQ**.
+- **+ TASK BARU**: isi task (satu kotak, baris pertama jadi judul), space, model, REVIEW, dan WORKTREE. Teks dari aplikasi lain juga bisa jadi task: **Bagikan → Task Pixel HQ**.
 - **DETAIL**: hasil, temuan REVIEW, DAMPAK, jumlah baris yang berubah, durasi, dan biaya.
 - **Sisa kuota Claude** dan **strip staf** yang bergerak (gambarnya sama dengan di kantor). Tombol **STAF** menyembunyikannya.
 - **Widget layar utama**: yang nunggu jawabanmu, agent yang lagi kerja dan sudah berapa lama (termasuk yang di luar kanban), dan
@@ -622,8 +622,13 @@ Di bawahnya ada model dan effort (mis. `Sonnet 5.5 · medium`), juga dari status
   `claude --continue` (sesi terakhir **di folder itu**; dua sesi di satu folder cuma yang terbaru yang kelanjut),
   **+ BARU** merekrut staf dengan sesi baru. Kalau masih ada staf aktif yang foldernya belum ketahuan, ada
   peringatan dan tombol LANJUTKAN SEMUA disembunyikan. Daftarnya di `~/.config/herdr-app/pixel-hq-team.json`.
-- **Papan motivasi:** di dinding kantor, di sebelah jendela. Kalimatnya ganti tiap 10 menit, atau klik papannya. Daftarnya di
-  `company-agents/motivasi.js`; habis mengubahnya jalankan `node tools/gambar-motivasi.mjs`.
+- **Papan motivasi:** di dinding kantor, di sebelah jendela. Kalimatnya ganti tiap 10 menit, atau klik papannya. Tulis kalimatmu
+  sendiri lewat jam dinding, **UBAH KALIMAT MOTIVASI** (satu per baris, pendek). Daftar bawaannya di `company-agents/motivasi.js`;
+  habis mengubahnya jalankan `node tools/gambar-motivasi.mjs`.
+- **Timer fokus:** klik jam dinding, **MULAI FOKUS 25 MENIT**. Bingkai jam jadi hijau dan sisa menitnya tampil di bawahnya. Kalau
+  habis, kamu dikabari buat istirahat 5 menit, lalu dikabari lagi waktu istirahatnya kelar.
+- **Target kecil:** tulis satu target di popup jam yang sama, mis. `baca 1 halaman`. Tampil di bawah papan motivasi; klik buat
+  mencentang. Besok centangnya kosong lagi. Di panel yang sangat pendek atau sempit, target cuma tampil di popup.
 - **Laporan standup:** di popup jam dinding, **SALIN LAPORAN STANDUP** menyalin waktu agent dan judul sesi per proyek
   untuk hari kerja sebelumnya dan hari ini (riwayat disimpan 14 hari, mulai dari versi 2.5.0).
 - **Notifikasi sistem:** waktu jendela Herdr gak di depan, staf yang kelar atau nunggu jawaban memunculkan notifikasi
