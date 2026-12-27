@@ -1,6 +1,7 @@
-// A pixel-art office at night, seen from the front: a slate wall with two city windows and a server rack in the corner, a filing cabinet and a water cooler,
+// A pixel-art office at night, seen from the front: a slate wall with a city window, a motivation board and a server rack in the corner, a filing cabinet and a water cooler,
 // a tiled floor lit by the windows. Everything snaps to a 4px grid and is built from rectangles; lights twinkle with native .loop().
-import { div } from "gpui-kit";
+import { div, image } from "gpui-kit";
+import { MOTIVASI, PETAK } from "./motivasi.js";
 
 const U = 4;
 const snap = (v) => Math.round(v / U) * U;
@@ -156,7 +157,9 @@ export function sceneLayout(W, H) {
   const gap = two ? Math.max(32, snap(usable * 0.26)) : 0;
   const wA = two ? snap((usable - gap) / 2) : usable, wB = usable - wA - gap;
   const winY = snap(yH * 0.1), winH = snap(yH * 0.58);
-  const wins = [{ x: x0, w: snap(wA), seed: 1, moon: true }, ...(two ? [{ x: x0 + wA + gap, w: snap(wB), seed: 4, moon: false }] : [])].map((o) => ({ ...o, y: winY, h: winH }));
+  const wins = [{ x: x0, y: winY, w: snap(wA), h: winH, seed: 1 }];
+  // The motivation board hangs right of the clock, as big as the window; a narrow office has no room for it.
+  const motto = two ? { x: x0 + wA + gap, y: winY, w: snap(wB), h: winH } : null;
   const buildings = wins.flatMap((wn) => {
     const bw = snap(wn.w / 6);
     return Array.from({ length: 6 }, (_, i) => {
@@ -170,11 +173,11 @@ export function sceneLayout(W, H) {
   // The board: a dot-matrix strip on the wall under the windows, between the plant and the water cooler, when there is room.
   const sill = winY + winH + 4, bx = x0 - 2, bw = cw - 8 - bx, bh = 16;
   const board = base - sill >= 30 && bw >= 96 ? { x: bx, y: snap(sill + Math.max(6, (base - sill - bh) / 2 - 4)), w: bw, h: bh } : null;
-  return { W, H, yH, base, rackX, rackW, rackCab, rackTop, cw, wins, buildings, two, cx, cy: 26, rr, sign, board, shelf: { x: x0 + 2, y: sill },
+  return { W, H, yH, base, rackX, rackW, rackCab, rackTop, cw, wins, buildings, two, cx, cy: 26, rr, sign, board, motto, shelf: { x: x0 + 2, y: sill },
     cooler: { x: cw, y: base - 54, w: 20, h: 54 }, plant: { x: 0, y: base - 84, w: 36, h: 84 } };
 }
 
-// opts: { music, now (Date), spaces: [{ id, name, status, active }], needYou, load, shipped, droop }.
+// opts: { music, now (Date), spaces: [{ id, name, status, active }], needYou, load, shipped, droop, motto (index in MOTIVASI) }.
 // A boolean is the old signature (music playing).
 export function scene(W, H, opts = {}) {
   if (typeof opts === "boolean") opts = { music: opts };
@@ -188,7 +191,7 @@ export function scene(W, H, opts = {}) {
   // Back wall: slate, a lighter band, a dark skirting and a dark line under the ceiling.
   L.push(r(0, 0, W, yH, "#262a42"), r(0, 0, W, 4, "#161827"), r(0, yH - 32, W, 24, "#2c3150"), r(0, yH - 32, W, 4, "#363c5f"), r(0, base, W, 8, "#171a2c"));
 
-  // Windows onto the city: the sky of the hour, stars at night, the sun or the moon crossing from the left window to the right.
+  // Windows onto the city: the sky of the hour, stars at night, the sun or the moon crossing it.
   for (const wn of wins) {
     L.push(r(wn.x - 4, wn.y - 4, wn.w + 8, wn.h + 8, "#0c0e1c"), r(wn.x, wn.y, wn.w, wn.h, P.sky));
     if (P.stars) for (let i = 0; i < 6; i++) L.push(r(wn.x + 6 + (i % 4) * snap(wn.w / 4), wn.y + 6 + snap(rnd(i + wn.seed) * wn.h * 0.3), U, U, "#f5e9b0").loop("opacity", { from: 0.2, to: 0.9, period: 1500 + i * 400, easing: "ease-in-out" }));
@@ -233,7 +236,16 @@ export function scene(W, H, opts = {}) {
     L.push(r(x, y - 11, 8, 6, tr.color), r(x + 3, y - 5, 2, 3, tr.color), r(x + 1, y - 2, 6, 2, "#7f5f2a"), r(x + 1, y - 10, 2, 3, "#ffffff88"));
   });
 
-  // The clock between the windows shows the time: an hour and a minute hand drawn in 2px steps.
+  // The motivation board: cork in a wooden frame, with one note cut from the sheet motivasi.svg.
+  if (Lo.motto) {
+    const { x, y, w, h } = Lo.motto, k = Math.min(w / PETAK.w, h / PETAK.h), nw = Math.round(PETAK.w * k), nh = Math.round(PETAK.h * k);
+    L.push(r(x - 4, y - 4, w + 8, h + 8, "#3b2616"), r(x - 4, y - 4, w + 8, 2, "#a06c48"), r(x - 2, y - 2, w + 4, h + 4, "#7a5033"), r(x, y, w, h, "#a87b4f"), r(x, y, w, 2, "#5e4128"));
+    for (let i = 0; i < 14; i++) L.push(r(x + 2 + snap(rnd(i * 3 + 2) * (w - 8)), y + 4 + snap(rnd(i * 7 + 5) * (h - 12)), 2, 2, i % 2 ? "#8f6540" : "#c0935f"));
+    L.push(div().absolute().left(x + Math.floor((w - nw) / 2)).top(y + Math.floor((h - nh) / 2)).w(nw).h(nh).overflow_hidden()
+      .child(image("mods/company-agents/motivasi.svg").absolute().left(0).top(-(opts.motto ?? 0) * nh).w(nw).h(nh * MOTIVASI.length)));
+  }
+
+  // The clock between the window and the motivation board shows the time: an hour and a minute hand drawn in 2px steps.
   const hand = (len, ang, c, t) => {
     const o = [];
     for (let st = 1; st <= len; st += 2) o.push(r(Math.round(cx + Math.sin(ang) * st - t / 2), Math.round(cy - Math.cos(ang) * st - t / 2), t, t, c));

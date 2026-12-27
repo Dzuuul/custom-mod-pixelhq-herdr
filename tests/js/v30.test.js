@@ -312,7 +312,7 @@ try {
   const names = ["dropPlan(id, i, cx)", "usePlan(id, column, cx)", "pickWinner(id, cx)", "rivals()", "add(cx)", "flag(id, key, when, text, cx)", "trash(id, cx)"];
   const D = new Function(`${upto("const MODELS =", ";")}${upto("function planTasks(", "\n}")}
     let n = 1000; const newId = () => "k" + n++, REPEATS = {}, fmtWhen = () => "";
-    return { board: { tasks: [] }, change(fn) { fn(this.board); }, resetForm() {}, say(m) { this.msg = m; }, formError: () => "", title: { value: () => "x" }, space: () => ({ id: "s1" }),
+    return { board: { tasks: [] }, change(fn) { fn(this.board); }, resetForm() {}, say(m) { this.msg = m; }, formError: () => "", text: { value: () => "x" }, space: () => ({ id: "s1" }),
       appsIn: () => [{ key: "claude", name: "Claude Code" }, { key: "codex", name: "Codex" }], ${names.map((x) => upto(`\n  ${x} {`, "\n  }\n").trim()).join(",\n")} };`)();
   D.board.tasks = [task({ id: "a", column: "todo", model: "opus", worktree: true, after: "z", afterTitle: "Z", plan: [{ title: "1", detail: "", after: null }, { title: "2", detail: "d", after: 0 }, { title: "3", detail: "", after: 1 }] }), task({ id: "b", column: "todo", after: "a" })];
   D.dropPlan("a", 1); ok(json(D.board.tasks[0].plan.map((p) => p.after)) === "[null,0]", "isi rencana dibuang: urutannya disambung lagi");

@@ -6,10 +6,19 @@
 // OPSI LAIN di form: CEK setelah kelar, batas biaya, bawa hasil task sebelumnya, worktree, jam mulai dan ulang,
 // SISA KUOTA, ADU dua agent, REVIEW oleh Claude kedua, AGENT (Codex, dll.), serta template (disimpan di pixel-hq-kanban-templates.json). NOTIF HP di atas: alamat ntfy/Discord/Slack/Telegram.
 import { View, div, image } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { spaces, agents, shared, setShared, theme, appHome, readTextFile, writeTextFile, closeOverlay, props, pickFolder, pickFiles, notify, run, hc, window, knownAgents } from "herdr";
 import * as fs from "fs/promises";
 import { grab, copyImage, fit, openImage, abs } from "./clipimg.js";
+
+// Form cuma punya satu kotak: baris pertama jadi judul, sisanya detail. Baris pertama yang panjang dipotong di akhir kalimat
+// pertamanya, biar judul kartunya tetap pendek. Yang dikirim ke agent tetap semuanya.
+function splitTask(text) {
+  const s = String(text ?? "").trim(), nl = s.indexOf("\n");
+  const first = (nl < 0 ? s : s.slice(0, nl)).trim(), rest = nl < 0 ? "" : s.slice(nl + 1).trim();
+  const m = first.length > 100 ? first.match(/^(.{10,160}?[.?!])\s+(\S.*)$/) : null;
+  return m ? { title: m[1], detail: [m[2], rest].filter(Boolean).join("\n") } : { title: first, detail: rest };
+}
 
 const staffName = (a) => {
   const own = (shared("pixel-hq.names") ?? {})[a.pane]?.name; // nama acak/pilihan sendiri (company-agents/names.js)
@@ -200,21 +209,27 @@ export default class Kanban extends View {
     this.loadTemplates(cx);
     this.loadAgents(cx);
     cx.timer.every(2000, (cx) => { if (this.msg && Date.now() - this.msgAt > 8000) { this.msg = ""; cx.notify(); } load(cx); this.loadAgents(cx); });
-    this.title = InputState.new({ placeholder: "Judul task (ini yang dikirim ke agent)" });
-    this.detail = InputState.new({ placeholder: "Detail tambahan (opsional)" });
+    this.text = TextareaState.new({ placeholder: "Tulis task buat agent (baris pertama = judul)" });
+    this.text.set_auto_grow(2, 8);
     this.check = InputState.new({ placeholder: "Cek setelah kelar, mis. npm test" });
     this.at = InputState.new({ placeholder: "Jam mulai, 22:00" });
     const push = shared("pixel-hq.push");
     this.pushMode = push?.mode === "always" ? "always" : "away";
     this.pushUrl = InputState.new({ placeholder: "https://ntfy.sh/topik-rahasiamu, atau webhook Discord/Slack/Telegram", value: typeof push?.url === "string" ? push.url : "" });
-    for (const st of [this.title, this.detail, this.check, this.at]) st.on("submit", (_e, cx) => this.add(cx));
+    // Enter = tambah, Shift+Enter = baris baru. Kotaknya selalu menyisipkan baris baru dulu, jadi yang dari Enter dibuang lagi.
+    this.text.on("submit", (e, cx) => {
+      if (e?.shift) return;
+      const v = this.text.value(), at = this.text.selected_range().start;
+      if (v[at - 1] === "\n") this.text.set_value(v.slice(0, at - 1) + v.slice(at));
+      this.add(cx);
+    });
+    for (const st of [this.check, this.at]) st.on("submit", (_e, cx) => this.add(cx));
     this.pushUrl.on("submit", (_e, cx) => this.savePush(cx));
-    // Ctrl+V gambar (tempelan tanpa teks) di kolom judul atau detail = lampirkan ke task
-    this.title.on("paste_other", (_e, cx) => this.pasteImage(cx));
-    this.detail.on("paste_other", (_e, cx) => this.pasteImage(cx));
+    // Ctrl+V gambar (tempelan tanpa teks) di kotak task = lampirkan ke task
+    this.text.on("paste_other", (_e, cx) => this.pasteImage(cx));
     cx.spawn(async () => this.sweepImages());
-    this.title.focus();
-    cx.timer.after(200, () => this.title.focus());
+    this.text.focus();
+    cx.timer.after(200, () => this.text.focus());
     const sp = spaces();
     this.spaceIdx = Math.max(0, sp.findIndex((s) => s.active));
   }
@@ -241,7 +256,7 @@ export default class Kanban extends View {
 
   space() { const sp = spaces(); return sp[this.spaceIdx % Math.max(1, sp.length)] ?? null; }
 
-  // --- gambar lampiran: ditempel (Ctrl+V di judul/detail), diseret ke form, atau dipilih lewat + GAMBAR.
+  // --- gambar lampiran: ditempel (Ctrl+V di kotak task), diseret ke form, atau dipilih lewat + GAMBAR.
   // Disalin ke pixel-hq-kanban-img/ dan baru jadi milik task waktu TAMBAH/SIMPAN.
   imageBase() { return `${IMG_DIR}/k-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`; }
 
@@ -362,11 +377,11 @@ export default class Kanban extends View {
       f.atTime = at; f.startAt = nextRun(at, rep, Date.now());
       if (rep) f.repeat = rep;
     }
-    return { title: this.title.value().trim(), detail: this.detail.value().trim(), space: sp.id, spaceName: sp.name, ...f };
+    return { ...splitTask(this.text.value()), space: sp.id, spaceName: sp.name, ...f };
   }
 
   // Jam mulai dan bawa hasil cuma buat task itu; pilihan lain (model, cek, worktree, ...) tetap buat task berikutnya.
-  resetForm() { this.editing = null; this.title.set_value(""); this.detail.set_value(""); this.afterIdx = 0; this.imgs = []; this.dropped = []; this.carry = false; this.at.set_value(""); this.repeatIdx = 0; this.spare = false; this.duel = null; }
+  resetForm() { this.editing = null; this.text.set_value(""); this.afterIdx = 0; this.imgs = []; this.dropped = []; this.carry = false; this.at.set_value(""); this.repeatIdx = 0; this.spare = false; this.duel = null; }
 
   // Lawan yang bisa dipilih di ADU: agent lain yang terpasang, atau Claude dengan model lain.
   rivals() {
@@ -377,7 +392,7 @@ export default class Kanban extends View {
 
   add(cx) {
     const sp = this.space();
-    if (!this.title.value().trim() || !sp) return;
+    if (!this.text.value().trim() || !sp) return;
     const err = this.formError();
     if (err) { this.say(err, cx); return; }
     if (this.editing) return this.saveEdit(cx);
@@ -399,8 +414,7 @@ export default class Kanban extends View {
 
   // Isi form dari task atau template (pilihan yang gak ada lagi dilewati).
   fillForm(task) {
-    this.title.set_value(task.title ?? "");
-    this.detail.set_value(task.detail ?? "");
+    this.text.set_value([task.title, task.detail].filter(Boolean).join("\n"));
     const sps = spaces();
     let si = sps.findIndex((s) => s.id === task.space);
     if (si < 0) si = sps.findIndex((s) => s.name === task.spaceName);
@@ -435,7 +449,7 @@ export default class Kanban extends View {
     this.imgs = imagesOf(task).map((x) => ({ ...x, fresh: false }));
     this.dropped = [];
     const { si, ai } = this.fillForm(task);
-    this.title.focus();
+    this.text.focus();
     const lost = [si < 0 && `space "${task.spaceName ?? "?"}"`, task.target && ai < 0 && `staf ${task.targetName ?? "?"}`].filter(Boolean);
     this.say(lost.length ? `Ngedit "${task.title.slice(0, 40)}". ${lost.join(" dan ")} udah gak ada, pilih lagi.` : `Ngedit "${task.title.slice(0, 40)}". SIMPAN kalau udah, BATAL buat batal.`, cx);
   }
@@ -706,8 +720,8 @@ export default class Kanban extends View {
     });
   }
   saveTemplate(cx) {
-    const sp = this.space(), name = this.title.value().trim().slice(0, 60);
-    if (!name || !sp) { this.say("Isi judul dulu: judulnya jadi nama template.", cx); return; }
+    const sp = this.space(), name = splitTask(this.text.value()).title.slice(0, 60);
+    if (!name || !sp) { this.say("Isi task-nya dulu: baris pertamanya jadi nama template.", cx); return; }
     const f = this.formFields(sp);
     delete f.startAt; delete f.after; delete f.afterTitle; delete f.carry; // jadwal dihitung ulang waktu dipakai; SETELAH terikat task tertentu
     delete f.images; // file gambar milik task: dihapus kalau gak ada task yang memakainya lagi
@@ -977,7 +991,7 @@ export default class Kanban extends View {
         .when(ownTree && (task.column === "done" || Boolean(task.failed)), (el) => el.child(this.btn(`bg-${task.id}`, this.sure === task.id ? "YAKIN BUANG?" : "BUANG", "#f38ba8", (cx) => this.trash(task.id, cx),
           `Hasilnya gak dipakai: tutup tab agent-nya, hapus folder worktree dan branch ${task.wtBranch}, walau belum digabung.`)))
         .when(Boolean(task.failed) || task.column === "done", (el) => el.child(this.btn(`u-${task.id}`, "ULANGI ↻", "#f38ba8", (cx) => this.retry(task.id, cx), "Kirim ulang task ini ke agent")))
-        .when(canEdit && !editing, (el) => el.child(this.btn(`e-${task.id}`, "EDIT", "#89b4fa", (cx) => this.startEdit(task, cx), "Ubah judul, detail, dan pilihan task ini di form atas")))
+        .when(canEdit && !editing, (el) => el.child(this.btn(`e-${task.id}`, "EDIT", "#89b4fa", (cx) => this.startEdit(task, cx), "Ubah isi dan pilihan task ini di form atas")))
         .when(canUp, (el) => el.child(this.btn(`up-${task.id}`, "▲", t.muted, (cx) => this.nudge(task.id, -1, cx), "Naikkan urutan")))
         .when(canDown, (el) => el.child(this.btn(`dn-${task.id}`, "▼", t.muted, (cx) => this.nudge(task.id, 1, cx), "Turunkan urutan")))
         .when(task.column !== "done", (el) => el.child(this.btn(`p-${task.id}`, "PRIO", PRI_COLOR[task.priority ?? "normal"] ?? t.muted, (cx) => this.cyclePriority(task.id, cx), "Ganti prioritas: normal → tinggi → rendah")))
@@ -1044,6 +1058,8 @@ export default class Kanban extends View {
       .when(!compact, (el) => el.child(this.btn("tutup", "TUTUP (ESC)", t.muted, () => overlay && closeOverlay(overlay), "Tutup papan")));
     const field = (st, w) => div().h(30).px(10).flex().items_center().bg(t.surface).border_1().border_color(t.border).rounded(5)
       .when(Boolean(w), (el) => el.w(w)).when(!w, (el) => el.flex_1()).child(Input.new(st).w_full().text_size(12).text_color(t.foreground));
+    const taskBox = div().px(10).py(6).bg(t.surface).border_1().border_color(t.border).rounded(5).flex_1().min_w(0)
+      .child(Textarea.new(this.text).w_full().text_size(12).text_color(t.foreground));
     const spaceBtn = div().id("pilih-space").h(30).px(10).flex().items_center().cursor_pointer().bg(t.raised).rounded(5).text_size(11).text_color(t.accent)
       .tooltip("Space (sesi) yang ngerjain task ini. Klik buat ganti.").on_click((_e, cx) => { this.spaceIdx++; this.agentIdx = 0; cx.notify(); })
       .child(`SPACE: ${sp?.name ?? "-"}${sp?.machine ? ` @${sp.machine}` : ""} ▾`);
@@ -1078,7 +1094,7 @@ export default class Kanban extends View {
     const n = this.imgs.length;
     const imgBtn = div().id("lampir-gambar").h(30).px(10).flex().items_center().cursor_pointer().bg(t.raised).rounded(5).text_size(11)
       .text_color(n ? "#94e2d5" : t.muted).hover((st) => st.bg(t.hover))
-      .tooltip(`Lampirkan gambar ke task (maksimal ${MAX_IMGS}): pilih file, tempel gambar (Ctrl+V di kolom judul atau detail), atau seret file gambar ke form. Jalur file-nya ikut dikirim ke agent bersama task.`)
+      .tooltip(`Lampirkan gambar ke task (maksimal ${MAX_IMGS}): pilih file, tempel gambar (Ctrl+V di kotak task), atau seret file gambar ke form. Jalur file-nya ikut dikirim ke agent bersama task.`)
       .on_click((_e, cx) => this.pickImages(cx)).child(n ? `GAMBAR: ${n} +` : "+ GAMBAR");
     const extras = Boolean(this.check.value().trim() || cost || this.carry || this.worktree || this.at.value().trim() || this.repeatIdx || this.spare || this.duel);
     const moreBtn = cyc("opsi-lain", `OPSI LAIN ${this.more ? "▴" : "▾"}`, this.more || extras,
@@ -1102,7 +1118,7 @@ export default class Kanban extends View {
     const tp = this.templates[this.tplIdx - 1];
     const tplBtn = cyc("pilih-template", `TEMPLATE: ${tp ? tp.name.slice(0, 18) : "-"} ▾`, tp,
       "Isi form dari template yang disimpan. Klik buat ganti ke template berikutnya.", (cx) => this.nextTemplate(cx), "#94e2d5");
-    const saveTplBtn = this.btn("simpan-template", "+ JADI TEMPLATE", "#94e2d5", (cx) => this.saveTemplate(cx), "Simpan isian form sekarang jadi template (namanya = judul). Nama yang sama ditimpa.");
+    const saveTplBtn = this.btn("simpan-template", "+ JADI TEMPLATE", "#94e2d5", (cx) => this.saveTemplate(cx), "Simpan isian form sekarang jadi template (namanya = baris pertama). Nama yang sama ditimpa.");
     const delTplBtn = this.btn("hapus-template", "HAPUS TEMPLATE", "#f38ba8", (cx) => this.deleteTemplate(cx), "Hapus template yang lagi dipilih");
     const addBtn = h_flex().gap(6)
       .when(Boolean(this.editing), (el) => el.child(div().id("batal-edit").h(30).px(10).flex().items_center().cursor_pointer().bg(t.raised).text_color(t.muted).rounded(5).text_size(11).font_bold()
@@ -1121,7 +1137,7 @@ export default class Kanban extends View {
         .child(h_flex().gap(6).items_center().flex_wrap().child(field(this.check, 260)).child(costBtn).when(this.afterIdx > 0, (el) => el.child(carryBtn)).child(wtBtn).child(field(this.at, 130)).child(repeatBtn).child(spareBtn).when(Boolean(duelBtn), (el) => el.child(duelBtn)))
         .child(h_flex().gap(6).items_center().flex_wrap().child(tplBtn).child(saveTplBtn).when(Boolean(tp), (el) => el.child(delTplBtn)));
     const form = compact
-      ? v_flex().gap(6).child(field(this.title)).child(field(this.detail))
+      ? v_flex().gap(6).child(h_flex().child(taskBox))
         .child(h_flex().gap(6).child(spaceBtn).child(agentBtn))
         .when(Boolean(appBtn), (el) => el.child(h_flex().gap(6).child(appBtn)))
         .child(h_flex().gap(6).child(modelBtn).child(effortBtn))
@@ -1131,7 +1147,7 @@ export default class Kanban extends View {
         .child(h_flex().gap(6).child(reviewBtn).child(moreBtn).child(div().flex_1()).child(addBtn))
         .when(this.more, (el) => el.child(more))
       : v_flex().gap(8)
-        .child(h_flex().gap(8).items_center().child(field(this.title)).child(field(this.detail, 260)).child(addBtn))
+        .child(h_flex().gap(8).items_start().child(taskBox).child(addBtn))
         .child(h_flex().gap(6).items_center().flex_wrap().child(spaceBtn).child(agentBtn).when(Boolean(appBtn), (el) => el.child(appBtn)).child(modelBtn).child(effortBtn).child(priBtn).child(limitBtn).when(showOver, (el) => el.child(overBtn)).child(afterBtn).child(imgBtn).child(reviewBtn).child(moreBtn))
         .when(this.more, (el) => el.child(more));
     const formBox = form

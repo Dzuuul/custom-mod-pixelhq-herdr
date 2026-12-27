@@ -7,6 +7,7 @@ import { agents, terminals, panes, focused, spaces, run, theme, shared, setShare
 import { figureFor, load } from "./figures.js";
 import { agentOf, speciesOf, duckWidth, duckMood, castWarm, mood, DUCK_CENTER, IDLE_SNOOZE, IDLE_URGE } from "./duck.js";
 import { scene, sceneLayout, yHorizon } from "./scene.js";
+import { MOTIVASI, urutan } from "./motivasi.js";
 import { Editor } from "./editor.js";
 import { checkPixelHqUpdate, executePixelHqUpdate } from "./updater.js";
 import { assignNames } from "./names.js";
@@ -508,7 +509,7 @@ export default class Agents extends View {
     this.contextWarned = new Set();
     if (!checking()) cx.timer.every(15000, () => this.warnContext());
     if (JSON.stringify(shared("pixel-hq.today")) !== JSON.stringify(this.today)) setShared("pixel-hq.today", this.today);
-    // The clock on the wall and the sky in the windows: one redraw a minute.
+    // The clock on the wall, the sky in the window and the motivation board: one redraw a minute.
     cx.timer.every(60000, (cx) => cx.notify());
     try { this.seen = JSON.parse(localStorage.getItem("seen") ?? "{}"); } catch { this.seen = {}; }
     try { this.settled = new Set(JSON.parse(localStorage.getItem("settled") ?? "[]")); } catch { this.settled = new Set(); }
@@ -1225,6 +1226,8 @@ export default class Agents extends View {
     out.push(spot("wall-clock", Lo.cx - Lo.rr, Lo.cy - Lo.rr, Lo.rr * 2, Lo.rr * 2, "Hari ini: tugas kelar, waktu kerja, lantai paling sibuk", openToday));
     if (!Lo.sign && o.needYou > 0) out.push(spot("wall-badge", Lo.cx + Lo.rr - 6, Lo.cy + Lo.rr - 8, 12, 10,
       `${o.needYou} ${o.needYou > 1 ? "agents need" : "agent needs"} you · click to see who`, () => this.openNeedsYou()));
+    if (Lo.motto) out.push(spot("wall-motto", Lo.motto.x, Lo.motto.y, Lo.motto.w, Lo.motto.h, `${MOTIVASI[o.motto]} · klik buat ganti`,
+      (cx) => { this.mottoShift = (this.mottoShift ?? 0) + 1; cx.notify(); }));
     if (Lo.board) out.push(this.wallBoard(Lo.board, o, spot));
     const won = o.trophies ?? [];
     if (won.length) out.push(spot("wall-trophies", Lo.shelf.x, Lo.shelf.y - 12, won.length * 12, 14, `Piala: ${won.map((x) => x.name).join(" · ")}`, () => { setShared("pixel-hq.usage-tab", "rekap"); run("mod.open", { name: "company-usage" }); }));
@@ -2343,6 +2346,7 @@ export default class Agents extends View {
       load: officeLoad,
       shipped: todayNow.shipped,
       trophies: shared("pixel-hq.levels")?.trophies ?? [],
+      motto: urutan(now, this.mottoShift),
       droop: blockedAll.some((a) => this.waitOf(a.address, a.status, now) >= 300000),
       board: {
         events: this.events ?? [],

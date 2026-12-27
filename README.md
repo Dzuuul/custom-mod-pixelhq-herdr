@@ -144,7 +144,8 @@ Backup `settings.json` ada di langkah 1. `sh uninstall.sh` (Windows: `uninstall.
 
 Buka lewat tombol **KANBAN** (bar atas = panel kanan, status bar = dialog lebar), `Ctrl+Shift+J`, atau palet perintah "Papan kanban".
 
-1. Isi judul (dan detail), lalu pilih:
+1. Tulis task-nya di satu kotak: baris pertama jadi judul, sisanya detail (**Shift+Enter** = baris baru, **Enter** = tambah).
+   Kalau baris pertamanya panjang, judulnya cuma kalimat pertamanya. Lalu pilih:
    - **SPACE**: sesi/space yang mengerjakan,
    - **STAF**: sesi terminal di space itu (pakai nama stafnya, mis. `Luna`), atau `otomatis`,
    - **MODEL** (opus/sonnet/haiku/fable) dan **EFFORT** (low…max), atau `bawaan`,
@@ -171,7 +172,7 @@ Buka lewat tombol **KANBAN** (bar atas = panel kanan, status bar = dialog lebar)
 Di tiap kartu: **▲ ▼** mengubah urutan (di antara kartu dengan prioritas sama), **PRIO** mengganti prioritas,
 **ULANGI ↻** mengirim ulang task yang gagal atau sudah selesai.
 
-- **EDIT** (kartu di Antrean, atau yang gagal/dihentikan) mengisi form atas dengan isi task itu. Ubah judul, detail,
+- **EDIT** (kartu di Antrean, atau yang gagal/dihentikan) mengisi form atas dengan isi task itu. Ubah isi
   atau pilihannya, lalu **SIMPAN ✓** (atau **BATAL**). Di pilihan SETELAH, task yang nunggu task ini gak muncul,
   jadi gak bisa bikin dua task saling nunggu. Task yang keburu jalan waktu kamu edit gak diubah.
 - **STOP ■** (kartu yang lagi dikerjakan) menyuruh agent berhenti, sama kayak menekan Esc di terminalnya.
@@ -228,7 +229,7 @@ di tombol KANBAN.
   kalau kuotanya masih di bawah 85% (yang gak kepakai hangus). Satu-satu, dan berhenti dulu kalau sesi 5 jam lewat 70%,
   biar kamu tetap bisa kerja. Cocok buat beres-beres yang gak buru-buru. Butuh statusLine Pixel HQ (sumber angka usage).
 - **ADU**: lihat [Adu dua agent](#adu-dua-agent).
-- **TEMPLATE**: **+ JADI TEMPLATE** menyimpan isian form (namanya = judul); **TEMPLATE ▾** mengisi form dari template
+- **TEMPLATE**: **+ JADI TEMPLATE** menyimpan isian form (namanya = baris pertama); **TEMPLATE ▾** mengisi form dari template
   berikutnya; **HAPUS TEMPLATE** menghapus yang lagi dipilih. Disimpan di `~/.config/herdr-app/pixel-hq-kanban-templates.json`.
   Gambar lampiran gak ikut disimpan di template.
 
@@ -442,7 +443,7 @@ Susunan ular dan tangga ada di `LOMPAT` (`mods/company-game/ular.js`); habis men
 
 Lampirkan sampai 6 gambar per task (screenshot bug, desain, diagram) dengan salah satu cara ini:
 
-- **tempel** gambar (`Ctrl+V`) di kolom judul atau detail,
+- **tempel** gambar (`Ctrl+V`) di kotak task,
 - **seret** file gambar ke form,
 - klik **+ GAMBAR** buat memilih file.
 
@@ -621,6 +622,8 @@ Di bawahnya ada model dan effort (mis. `Sonnet 5.5 · medium`), juga dari status
   `claude --continue` (sesi terakhir **di folder itu**; dua sesi di satu folder cuma yang terbaru yang kelanjut),
   **+ BARU** merekrut staf dengan sesi baru. Kalau masih ada staf aktif yang foldernya belum ketahuan, ada
   peringatan dan tombol LANJUTKAN SEMUA disembunyikan. Daftarnya di `~/.config/herdr-app/pixel-hq-team.json`.
+- **Papan motivasi:** di dinding kantor, di sebelah jendela. Kalimatnya ganti tiap 10 menit, atau klik papannya. Daftarnya di
+  `company-agents/motivasi.js`; habis mengubahnya jalankan `node tools/gambar-motivasi.mjs`.
 - **Laporan standup:** di popup jam dinding, **SALIN LAPORAN STANDUP** menyalin waktu agent dan judul sesi per proyek
   untuk hari kerja sebelumnya dan hari ini (riwayat disimpan 14 hari, mulai dari versi 2.5.0).
 - **Notifikasi sistem:** waktu jendela Herdr gak di depan, staf yang kelar atau nunggu jawaban memunculkan notifikasi
