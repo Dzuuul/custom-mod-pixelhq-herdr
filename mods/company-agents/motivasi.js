@@ -20,9 +20,29 @@ export const MOTIVASI = [
   "Saingi dirimu yang kemarin",
   "Gagal itu data, bukan akhir",
   "Tarik napas. Kamu bisa!",
+  "Hal besar dimulai dari kecil",
+  "Kerjakan 5 menit saja dulu",
+  "Kamu lebih kuat dari kemarin",
+  "Rezeki datang ke yang bergerak",
+  "Tenang, semua ada waktunya",
+  "Konsisten kalahkan bakat",
+  "Takut boleh, diam jangan",
+  "Usaha hari ini, hasil nanti",
+  "Kurangi cemas, tambah aksi",
+  "Bangga sama prosesmu",
+  "Satu masalah satu waktu",
+  "Istirahat juga bagian kerja",
+  "Yang penting jalan dulu",
+  "Belajar, coba, ulangi",
+  "Syukuri yang sudah ada",
+  "Pelan asal tidak berhenti",
+  "Minum dulu, lalu lanjut",
+  "Jangan tunggu sempurna",
+  "Kamu tidak sendirian",
+  "Hari baru, peluang baru",
 ];
-// Ganti tiap 10 menit; `geser` = berapa kali papannya diklik, `n` = banyaknya kalimat.
-export const urutan = (ms, geser = 0, n = MOTIVASI.length) => (Math.floor(ms / 600000) + geser) % n;
+// Ganti sendiri tiap menit; `geser` = berapa kali papannya diklik, `n` = banyaknya kalimat.
+export const urutan = (ms, geser = 0, n = MOTIVASI.length) => (Math.floor(ms / 60000) + geser) % n;
 
 const U = 2, TINGGI = 5, JARAK = 7; // satu piksel huruf = 2 px, huruf setinggi 5 piksel, baris tiap 7 piksel
 const HURUF = {
@@ -58,7 +78,7 @@ function susun(teks) {
   return baris;
 }
 
-export const MAKS_KALIMAT = 30;
+export const MAKS_KALIMAT = 50;
 // Isian dialog (satu kalimat per baris): { list } atau { error }.
 export function periksa(text) {
   const list = String(text ?? "").split("\n").map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);

@@ -627,7 +627,7 @@ Di bawahnya ada model dan effort (mis. `Sonnet 5.5 · medium`), juga dari status
   `claude --continue` (sesi terakhir **di folder itu**; dua sesi di satu folder cuma yang terbaru yang kelanjut),
   **+ BARU** merekrut staf dengan sesi baru. Kalau masih ada staf aktif yang foldernya belum ketahuan, ada
   peringatan dan tombol LANJUTKAN SEMUA disembunyikan. Daftarnya di `~/.config/herdr-app/pixel-hq-team.json`.
-- **Papan motivasi:** di dinding kantor, di sebelah jendela. Kalimatnya ganti tiap 10 menit, atau klik papannya. Tulis kalimatmu
+- **Papan motivasi:** di dinding kantor, di sebelah jendela. Kalimatnya ganti sendiri tiap menit, atau klik papannya. Tulis kalimatmu
   sendiri lewat jam dinding, **UBAH KALIMAT MOTIVASI** (satu per baris, pendek). Daftar bawaannya di `company-agents/motivasi.js`;
   habis mengubahnya jalankan `node tools/gambar-motivasi.mjs`.
 - **Timer fokus:** klik jam dinding, **MULAI FOKUS 25 MENIT**. Bingkai jam jadi hijau dan sisa menitnya tampil di bawahnya. Kalau

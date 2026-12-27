@@ -158,12 +158,12 @@ export function sceneLayout(W, H, target = false) {
   const wA = two ? snap((usable - gap) / 2) : usable, wB = usable - wA - gap;
   const winY = snap(yH * 0.1), winH = snap(yH * 0.58);
   const wins = [{ x: x0, y: winY, w: snap(wA), h: winH, seed: 1 }];
-  // The motivation board hangs right of the clock, centred beside the window and never larger than its sheet; a narrow office has no room for it.
-  const mk = Math.min(1, wB / PETAK.w, winH / PETAK.h);
+  // The motivation board hangs right of the clock, centred beside the window and small, at 0.6 of its sheet at most; a narrow office has no room for it.
+  const mk = Math.min(0.6, wB / PETAK.w, winH / PETAK.h);
   // Today's small target is a strip under the board: the board moves up for it, and shrinks when the wall is low.
   const strip = two && target && winH >= 64, mk2 = strip ? Math.min(mk, (winH - 20) / PETAK.h) : mk, w2 = Math.round(PETAK.w * mk2), h2 = Math.round(PETAK.h * mk2);
   const motto = two ? { x: x0 + wA + gap + Math.floor((wB - w2) / 2), y: winY + Math.floor((winH - h2 - (strip ? 20 : 0)) / 2), w: w2, h: h2 } : null;
-  const sw = Math.min(wB, 132), goal = strip ? { x: x0 + wA + gap + Math.floor((wB - sw) / 2), y: motto.y + h2 + 7, w: sw, h: 13 } : null;
+  const sw = Math.min(wB, 112), goal = strip ? { x: x0 + wA + gap + Math.floor((wB - sw) / 2), y: motto.y + h2 + 7, w: sw, h: 13 } : null;
   const buildings = wins.flatMap((wn) => {
     const bw = snap(wn.w / 6);
     return Array.from({ length: 6 }, (_, i) => {

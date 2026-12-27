@@ -21,12 +21,12 @@ same("a".repeat(300), "a".repeat(300), ""); // gak ada akhir kalimat: utuh
 
 const svg = read(ARGV[0].replace("company-kanban/main.js", "company-agents/motivasi.svg"));
 ok(svg.trim() === lembar(MOTIVASI).trim(), "motivasi.svg cocok dengan daftarnya (node tools/gambar-motivasi.mjs)");
-ok(urutan(0) === 0 && urutan(599999) === 0 && urutan(600000) === 1 && urutan(0, 1) === 1 && urutan(0, MOTIVASI.length) === 0, "ganti tiap 10 menit atau diklik, lalu mengulang");
-ok(urutan(600000 * 5, 1, 3) === 0, "urutan daftar buatan sendiri");
+ok(urutan(0) === 0 && urutan(59999) === 0 && urutan(60000) === 1 && urutan(0, 1) === 1 && urutan(0, MOTIVASI.length) === 0, "ganti tiap menit atau diklik, lalu mengulang");
+ok(urutan(60000 * 5, 1, 3) === 0, "urutan daftar buatan sendiri");
 
 // kalimat buatan sendiri
 ok(JSON.stringify(periksa("  Halo  dunia \r\n\n1 2 3: \u201coke\u201d (caf\u00e9)\n").list) === JSON.stringify(["Halo dunia", "1 2 3: \u201coke\u201d (caf\u00e9)"]), "satu kalimat per baris");
-ok(periksa("").error && periksa(" \n ").error && periksa("a\n".repeat(MAKS_KALIMAT + 1)).error && !periksa("a\n".repeat(MAKS_KALIMAT)).error, "kosong dan kebanyakan ditolak");
+ok(periksa("").error && periksa(" \n ").error && periksa("a\n".repeat(MAKS_KALIMAT + 1)).error && !periksa("a\n".repeat(MAKS_KALIMAT)).error && !periksa(MOTIVASI.join("\n")).error, "kosong dan kebanyakan ditolak");
 ok(periksa("oke\nsemangat \ud83d\ude80").error.includes("gak bisa digambar") && periksa("x".repeat(40)).error.includes("kepanjangan") && periksa("kata ".repeat(30)).error.includes("kepanjangan"), "emoji dan yang gak muat ditolak");
 ok(lembar(["a", "b"]).includes(`height="${PETAK.h * 2}"`), "tinggi lembar ikut banyaknya kalimat");
 
