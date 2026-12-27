@@ -1,1 +1,1 @@
-{"version":"3.6.0","type":"normal","notes":"MAIN GAME di panel kiri: Tangkap Bug, Ular Tangga lawan staf, dan UNO lawan dua staf. Buka dari tombol MAIN di bawah sidebar; cukup pakai mouse, dan otomatis kasih tahu kalau ada agent yang nunggu kamu."}
+{"version":"3.6.1","type":"normal","notes":"PERBAIKAN: kalau Machines di Herdr Windows dipindah ke Ubuntu (WSL), model, context, dan folder di meja staf sekarang sama dengan yang di terminal Claude. Jalankan juga \"sh install.sh\" di WSL."}

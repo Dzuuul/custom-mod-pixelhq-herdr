@@ -316,12 +316,17 @@ def check_terminal():
 
 
 def check_wsl():
-    """Di dalam WSL: apakah terminal ini bisa melapor ke Herdr Windows (label folder dan model di meja staf)."""
+    """Di dalam WSL: ke Herdr mana terminal ini melapor, dan apakah bisa (label folder dan model di meja staf)."""
     if not os.environ.get("WSL_DISTRO_NAME"):
         return
     section("WSL")
     term, hc = os.environ.get("HC_TERMINAL_ID"), os.environ.get("PIXELHQ_HC")
-    if hc:
+    if term and os.environ.get("HC_TERMINAL_SOCKET"):
+        if shutil.which("hc"):
+            ok(f"terminal ini ({term}) melapor ke herdr-core di WSL")
+        else:
+            warn("hc gak ada di PATH: meja staf gak dapat folder dan model", "tambahkan ~/.local/bin ke PATH")
+    elif hc:
         if not os.access(hc, os.X_OK):
             warn(f"PIXELHQ_HC menunjuk file yang gak bisa dijalankan: {hc}", "jalankan lagi install.cmd di Windows")
         elif not term:
