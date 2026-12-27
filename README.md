@@ -650,6 +650,9 @@ dan `PIXELHQ_HC` ke `WSLENV` milik user) dan `sh install.sh` di WSL (statusline;
 Habis itu **restart Herdr dan buka terminal baru**; terminal lama masih pakai environment lama.
 Labelnya muncul setelah Claude menggambar statusline.
 
+Kalau **Settings → Machines** di Herdr Windows dipindah ke **Ubuntu (WSL)**, terminalnya dijalankan herdr-core di WSL
+(ada `HC_TERMINAL_SOCKET`), jadi labelnya dikirim ke `hc` di WSL, bukan ke `hc.exe`. Cukup `sh install.sh` di WSL.
+
 ## Pratinjau tempelan di Claude Code
 
 Claude Code cuma menulis `[Image #1]` atau `[Pasted text #1 +20 lines]` di kotak input waktu kamu menempel, tanpa

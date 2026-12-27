@@ -42,6 +42,25 @@ printf '%s' '{"hook_event_name":"Stop","last_assistant_message":"Udah beres ✓.
   | run env HC_TERMINAL_ID=t1 python3 -I "$CFG/mods/company-agents/claude-activity.py" stop
 check "hook Stop menyimpan balasan terakhir" 'js "$F/.local/state/pixel-hq/last/t1.json" "d[\"text\"] == \"Udah beres ✓. Mau lanjut?\""'
 
+echo "== label ke Herdr yang benar (WSL)"
+# hc tiruan mencatat siapa yang dipanggil: "lokal" (herdr-core di WSL) atau "windows" (hc.exe lewat PIXELHQ_HC)
+mkdir -p "$F/hc"; HCLOG="$F/hc/log"
+printf '#!/bin/sh\necho "lokal $*" >> "%s"\n' "$HCLOG" > "$F/hc/hc"; printf '#!/bin/sh\necho "windows $*" >> "%s"\n' "$HCLOG" > "$F/hc/hc.exe"
+chmod +x "$F/hc/hc" "$F/hc/hc.exe"
+lapor() { # argumen: VAR=isi tambahan; hasil: baris log dari statusline dan hook aktivitas
+  rm -rf "$HCLOG" "$F/hc/run"; mkdir "$F/hc/run"
+  printf '%s' "$STATUS" | run env PATH="$F/hc:/usr/bin:/bin" HC_TERMINAL_ID=t4 "$@" sh "$F/.claude/pixel-hq-statusline.sh" > /dev/null
+  printf '{"tool_use_id":"x"}' | run env PATH="$F/hc:/usr/bin:/bin" XDG_RUNTIME_DIR="$F/hc/run" HC_TERMINAL_ID=t4 "$@" python3 -I "$CFG/mods/company-agents/claude-activity.py" job-start
+  i=0; while [ $i -lt 50 ] && [ "$(wc -l < "$HCLOG" 2>/dev/null || echo 0)" -lt 2 ]; do sleep 0.1; i=$((i + 1)); done  # hc dipanggil di latar belakang
+}
+semua() { [ "$(grep -c "^$1 label t4 " "$HCLOG")" = 2 ] && [ "$(wc -l < "$HCLOG")" = 2 ] && grep -q "claude.model=Opus 5.5" "$HCLOG" && grep -q "agent.jobs=1" "$HCLOG" || { cat "$HCLOG"; false; }; }
+lapor PIXELHQ_HC="$F/hc/hc.exe"
+check "terminal Herdr Windows: lapor ke hc.exe" 'semua windows'
+lapor PIXELHQ_HC="$F/hc/hc.exe" HC_TERMINAL_SOCKET=/run/herdr-core/default.sock
+check "Machines = WSL: lapor ke hc lokal walau PIXELHQ_HC ada" 'semua lokal'
+lapor HC_TERMINAL_SOCKET=/run/herdr-core/default.sock
+check "Herdr Linux: lapor ke hc lokal" 'semua lokal'
+
 echo "== catatan sesi"
 SES="$F/.local/state/pixel-hq/claude-sessions.json"
 ACT="$CFG/mods/company-agents/claude-activity.py"

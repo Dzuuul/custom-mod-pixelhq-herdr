@@ -253,8 +253,10 @@ def main() -> None:
         except Exception:
             pass
         action = "turn-end"
-    # Di WSL di dalam Herdr Windows, PIXELHQ_HC menunjuk hc.exe Windows (lihat claude-statusline.sh).
-    hc = os.environ.get("PIXELHQ_HC") or shutil.which("hc") or os.path.expanduser("~/.local/bin/hc")
+    # PIXELHQ_HC (hc.exe Windows) cuma buat terminal Herdr Windows; HC_TERMINAL_SOCKET = terminal herdr-core di WSL
+    # sendiri (lihat claude-statusline.sh).
+    windows_hc = None if os.environ.get("HC_TERMINAL_SOCKET") else os.environ.get("PIXELHQ_HC")
+    hc = windows_hc or shutil.which("hc") or os.path.expanduser("~/.local/bin/hc")
     if not os.path.exists(hc):
         return
 

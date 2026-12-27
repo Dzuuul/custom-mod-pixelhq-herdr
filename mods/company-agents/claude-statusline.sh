@@ -168,8 +168,10 @@ pct=${fields%%\|*}; rest=${fields#*\|}; model=${rest%%\|*}; rest=${rest#*\|}; qu
 effort=${rest%%\|*}; rest=${rest#*\|}; cost=${rest%%\|*}; rest=${rest#*\|}
 tokens=${rest%%\|*}; cwd=${rest#*\|}
 
-# Di WSL di dalam Herdr Windows, PIXELHQ_HC (diteruskan lewat WSLENV, dipasang install.ps1) menunjuk hc.exe Windows.
-hc_bin=${PIXELHQ_HC:-hc}
+# Di WSL di dalam terminal Herdr Windows, PIXELHQ_HC (diteruskan lewat WSLENV, dipasang install.ps1) menunjuk hc.exe Windows.
+# HC_TERMINAL_SOCKET gak ikut diteruskan, jadi kalau ada, terminal ini milik herdr-core di WSL sendiri (Herdr Windows dengan
+# Machines = WSL, atau Herdr Linux): lapor ke hc lokal, walau PIXELHQ_HC tetap ada di environment-nya.
+if [ -n "$HC_TERMINAL_SOCKET" ]; then hc_bin=hc; else hc_bin=${PIXELHQ_HC:-hc}; fi
 if [ -n "$HC_TERMINAL_ID" ] && command -v "$hc_bin" >/dev/null 2>&1; then
   "$hc_bin" label "$HC_TERMINAL_ID" \
     "agent.context=$pct" "claude.context=$pct" "agy.context=$pct" \
