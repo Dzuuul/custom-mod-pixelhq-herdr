@@ -17,6 +17,8 @@ const PIXEL_HQ_FILES = [
   "mods/company-agents/claude-activity.ps1",
   "mods/company-agents/pixel-hq-notify.ps1",
   "mods/company-agents/state.js",
+  "mods/company-agents/motivasi.js",
+  "mods/company-agents/motivasi.svg",
   "mods/company-agents/team.js",
   "mods/company-agents/tools.js",
   "mods/company-agents/panels.js",
