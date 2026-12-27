@@ -169,6 +169,11 @@ Buka lewat tombol **KANBAN** (bar atas = panel kanan, status bar = dialog lebar)
    - mencatat **biaya dan token** task itu (mis. `$0.42 · 12k token`), dari selisih angka statusline staf
      sebelum dan sesudah task.
 
+**KALAU SEMUA KELAR** (di bawah form): pilih **HIBERNATE** atau **SHUTDOWN** kalau mau ditinggal. Sesudah gak ada agent yang
+kerja atau nunggu jawaban dan gak ada task yang jalan, ada hitung mundur 2 menit (tombol **BATAL**), lalu komputernya
+dihibernate atau dimatikan. Sekali jalan, dan balik ke mati kalau Herdr ditutup. Yang dilihat cuma agent di Herdr ini (dan
+mesinnya), bukan program lain. Proses latar belakang agent (mis. server preview) juga gak ditunggu. Di macOS, hibernate = sleep.
+
 Di tiap kartu: **▲ ▼** mengubah urutan (di antara kartu dengan prioritas sama), **PRIO** mengganti prioritas,
 **ULANGI ↻** mengirim ulang task yang gagal atau sudah selesai.
 

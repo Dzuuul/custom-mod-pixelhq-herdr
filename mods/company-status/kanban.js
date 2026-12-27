@@ -19,6 +19,7 @@
 // Versi 3.4: hentikan agent mana pun dan lihat perubahan kode dari HP.
 // Versi 3.3: jawab agent mana pun dari HP (hp-staf.js), kabar kuota, rekap harian, template, dan foto dari HP.
 import { agents, terminals, spaces, panes, shared, setShared, hc, run, exec, window, home, appHome, readTextFile, writeTextFile, notify, knownAgents } from "herdr";
+import { POWER, powerBusy, powerStep, powerCommand } from "./power.js";
 import * as fs from "fs/promises";
 import { readState } from "./state.js";
 import { opts, makeWorktree, gitStart, gitDiff, diffFiles, diffOf, mergeWorktree, dropWorktree, discardWorktree, firstRepo, openPr, prState } from "./kanban-git.js";
@@ -688,6 +689,8 @@ export class KanbanEngine {
       if (!this.scored) {
         // sekali waktu Herdr dibuka: level dari riwayat yang udah ada (riwayat versi lama dihitung dari isinya)
         this.scored = true;
+        // pilihan hibernate/shutdown gak pernah terbawa dari Herdr yang dibuka sebelumnya
+        try { if (shared("pixel-hq.power")) setShared("pixel-hq.power", null); setShared("pixel-hq.power-status", null); } catch {}
         const h = await readJson(historyFile());
         if (h) { const x = addHistory(h, [], Date.now()); this.showLevels(x.score, x.score.trophies); }
       }
@@ -1416,6 +1419,7 @@ export class KanbanEngine {
         checking: d.tasks.filter((x) => live(x) && (x.checking || x.checkWanted || x.reviewing)).length,
       };
       if (changed) await this.save(raw, d, before);
+      this.powerTick(d.tasks, ag, now, tell);
       if (hpOn) {
         const away = this.away(hpCfg.mode), crew = this.crew(ag, now, claimed), add = (n) => { this.news = [...this.news, n].slice(-10); };
         this.staffNews(ag, now, away, (addr) => machineOf({}, addr));
@@ -1431,6 +1435,23 @@ export class KanbanEngine {
       }
       return changed;
     } finally { this.busy = false; }
+  }
+
+  // KALAU SEMUA KELAR: hibernate/shutdown sesudah semuanya sepi selama GRACE_MS. Sekali jalan, lalu mati sendiri.
+  powerTick(tasks, ag, now, tell) {
+    let kind = null;
+    try { kind = shared("pixel-hq.power"); } catch {}
+    const p = this.power = powerStep(this.power, kind, now, kind ? powerBusy(tasks, ag) : "");
+    const status = p && !p.fire ? (p.wait ? { wait: p.wait } : { at: p.at }) : null;
+    try { if (JSON.stringify(shared("pixel-hq.power-status") ?? null) !== JSON.stringify(status)) setShared("pixel-hq.power-status", status); } catch {}
+    if (!p) return;
+    if (p.started) tell({ title: `Semua kelar: ${POWER[kind]} 2 menit lagi`, body: "Batalkan lewat tombol BATAL di papan kanban.", level: "warning", timeout: 110000 });
+    if (!p.fire) return;
+    setShared("pixel-hq.power", null); // dimatikan dulu: sesudah bangun dari hibernate gak boleh jalan lagi
+    this.power = null;
+    const [cmd, args] = powerCommand(kind, window()?.platform);
+    const failed = (why) => tell({ title: `${POWER[kind]} gagal`, body: why || "perintahnya ditolak sistem", level: "error", timeout: 60000 });
+    exec(cmd, args, { timeout: 60000 }).then((r) => { if (r.code !== 0) failed(String(r.stderr || r.stdout || "").trim().split("\n").pop().slice(0, 160)); }, (e) => failed(String(e?.message ?? e)));
   }
 
   // Simpan hasil satu putaran. Kalau file udah diubah dialog kanban sejak dibaca (writeTextFile menolak),
