@@ -1,6 +1,6 @@
 // Kalimat di papan motivasi pada dinding kantor. Gambarnya (motivasi.svg) dibuat dari daftar ini: satu lembar, satu petak
 // per kalimat dari atas ke bawah. Habis mengubah daftarnya: node tools/gambar-motivasi.mjs
-export const PETAK = { w: 128, h: 104 };
+export const PETAK = { w: 100, h: 68 };
 export const MOTIVASI = [
   "Satu langkah kecil tetap maju",
   "Capek? Istirahat, bukan berhenti",
@@ -11,7 +11,7 @@ export const MOTIVASI = [
   "Mulai dulu, semangat menyusul",
   "Kamu sudah sejauh ini. Lanjut!",
   "Fokus satu hal, yang lain nanti",
-  "Tidak semua pikiran harus dipercaya",
+  "Tak semua pikiran harus dipercaya",
   "Hari berat juga akan lewat",
   "1% lebih baik setiap hari",
   "Baca sedikit, langsung praktik",

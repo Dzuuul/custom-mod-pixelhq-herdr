@@ -1,1 +1,1 @@
-{"version":"3.7.0","type":"normal","notes":"BARU: papan motivasi piksel di dinding kantor, menggantikan jendela kanan (ganti tiap 10 menit, atau klik). Form Kanban sekarang satu kotak: baris pertama jadi judul, sisanya detail; Enter = tambah, Shift+Enter = baris baru."}
+{"version":"3.7.1","type":"normal","notes":"Papan motivasi di dinding kantor sekarang lebih kecil, sekitar setengah ukuran jendela. Dari 3.7.0: form Kanban satu kotak; baris pertama jadi judul, sisanya detail; Enter = tambah, Shift+Enter = baris baru."}

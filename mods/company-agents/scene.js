@@ -158,8 +158,9 @@ export function sceneLayout(W, H) {
   const wA = two ? snap((usable - gap) / 2) : usable, wB = usable - wA - gap;
   const winY = snap(yH * 0.1), winH = snap(yH * 0.58);
   const wins = [{ x: x0, y: winY, w: snap(wA), h: winH, seed: 1 }];
-  // The motivation board hangs right of the clock, as big as the window; a narrow office has no room for it.
-  const motto = two ? { x: x0 + wA + gap, y: winY, w: snap(wB), h: winH } : null;
+  // The motivation board hangs right of the clock, centred beside the window and never larger than its sheet; a narrow office has no room for it.
+  const mk = Math.min(1, wB / PETAK.w, winH / PETAK.h), mw = Math.round(PETAK.w * mk), mh = Math.round(PETAK.h * mk);
+  const motto = two ? { x: x0 + wA + gap + Math.floor((wB - mw) / 2), y: winY + Math.floor((winH - mh) / 2), w: mw, h: mh } : null;
   const buildings = wins.flatMap((wn) => {
     const bw = snap(wn.w / 6);
     return Array.from({ length: 6 }, (_, i) => {
@@ -238,11 +239,10 @@ export function scene(W, H, opts = {}) {
 
   // The motivation board: cork in a wooden frame, with one note cut from the sheet motivasi.svg.
   if (Lo.motto) {
-    const { x, y, w, h } = Lo.motto, k = Math.min(w / PETAK.w, h / PETAK.h), nw = Math.round(PETAK.w * k), nh = Math.round(PETAK.h * k);
+    const { x, y, w, h } = Lo.motto;
     L.push(r(x - 4, y - 4, w + 8, h + 8, "#3b2616"), r(x - 4, y - 4, w + 8, 2, "#a06c48"), r(x - 2, y - 2, w + 4, h + 4, "#7a5033"), r(x, y, w, h, "#a87b4f"), r(x, y, w, 2, "#5e4128"));
-    for (let i = 0; i < 14; i++) L.push(r(x + 2 + snap(rnd(i * 3 + 2) * (w - 8)), y + 4 + snap(rnd(i * 7 + 5) * (h - 12)), 2, 2, i % 2 ? "#8f6540" : "#c0935f"));
-    L.push(div().absolute().left(x + Math.floor((w - nw) / 2)).top(y + Math.floor((h - nh) / 2)).w(nw).h(nh).overflow_hidden()
-      .child(image("mods/company-agents/motivasi.svg").absolute().left(0).top(-(opts.motto ?? 0) * nh).w(nw).h(nh * MOTIVASI.length)));
+    L.push(div().absolute().left(x).top(y).w(w).h(h).overflow_hidden()
+      .child(image("mods/company-agents/motivasi.svg").absolute().left(0).top(-(opts.motto ?? 0) * h).w(w).h(h * MOTIVASI.length)));
   }
 
   // The clock between the window and the motivation board shows the time: an hour and a minute hand drawn in 2px steps.
