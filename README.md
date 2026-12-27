@@ -174,6 +174,11 @@ kerja atau nunggu jawaban dan gak ada task yang jalan, ada hitung mundur 2 menit
 dihibernate atau dimatikan. Sekali jalan, dan balik ke mati kalau Herdr ditutup. Yang dilihat cuma agent di Herdr ini (dan
 mesinnya), bukan program lain. Proses latar belakang agent (mis. server preview) juga gak ditunggu. Di macOS, hibernate = sleep.
 
+**SIMPAN CATATAN** (di sebelahnya): kalau **ya**, sesudah semua kelar (hitung mundur 2 menit juga), tiap staf yang tadi kerja
+dikirimi "Simpan catatan update ini supaya anda ingat sesi ini meskipun komputer/laptop pernah dimatikan, jadi kapanpun bisa
+dilanjutkan". Sesudah mereka selesai, pilihan hibernate/shutdown baru jalan (dengan hitung mundur lagi). Kalau catatannya
+gagal (terminal ketutup, atau lewat 10 menit, mis. staf minta izin), komputernya dibiarkan nyala. Sekali jalan juga.
+
 Di tiap kartu: **▲ ▼** mengubah urutan (di antara kartu dengan prioritas sama), **PRIO** mengganti prioritas,
 **ULANGI ↻** mengirim ulang task yang gagal atau sudah selesai.
 

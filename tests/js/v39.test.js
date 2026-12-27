@@ -1,7 +1,7 @@
 // Tes fitur 3.9: hibernate/shutdown sesudah semua agent kelar. Jalankan: sh tests/run-js.sh
 import { M, reset } from "./mock.js";
 import { KanbanEngine } from "./kanban.js";
-import { GRACE_MS, powerBusy, powerStep, powerCommand } from "./power.js";
+import { GRACE_MS, NOTE_LIMIT_MS, NOTE_PROMPT, powerBusy, powerStep, powerCommand } from "./power.js";
 
 let failed = 0, passed = 0;
 const ok = (c, m) => { if (c) passed++; else { failed++; print(`GAGAL: ${m}`); } };
@@ -46,6 +46,49 @@ M.shared["pixel-hq.power"] = "hibernate";
 for (let i = 0; i * 3000 <= GRACE_MS + 3000; i++) { await e.tick(); now += 3000; }
 await new Promise((r) => r());
 ok(M.notes.some((n) => n.title === "Hibernate gagal" && n.body.includes("not enabled")), "gagal dikabari");
+
+// simpan catatan: dikirim ke staf yang tadi kerja, komputer baru mati sesudah mereka selesai
+const start = () => {
+  reset(); M.platform = "windows"; M.execs = []; M.onExec = () => ({ code: 0, stdout: "", stderr: "" });
+  M.agents = ["t1", "t2"].map((t) => ({ address: t, pane: t, space: "s1", status: "idle", program: { name: "Claude Code" } }));
+  return new KanbanEngine();
+};
+const run = async (n, x) => { for (let i = 0; i < n; i++) { await x.tick(); now += 3000; } };
+const sends = () => M.calls.filter((c) => c[0] === "send");
+const WAIT = Math.ceil(GRACE_MS / 3000) + 2;
+let g = start();
+await g.tick();
+M.shared["pixel-hq.note"] = true; M.shared["pixel-hq.power"] = "shutdown";
+M.agents[0].status = "working"; await run(1, g); M.agents[0].status = "done";
+await run(WAIT, g);
+ok(j(sends()) === j([["send", "t1", NOTE_PROMPT]]) && !fired().length, `cuma yang kerja, belum mati: ${j(sends())}`);
+M.agents[0].status = "working"; await run(WAIT, g);
+ok(!fired().length && M.shared["pixel-hq.power-status"].wait.includes("nyimpen"), "nunggu selesai nyatet");
+M.agents[0].status = "idle"; await run(1, g);
+ok(!M.shared["pixel-hq.note"] && M.notes.some((n) => n.title === "Catatan sesi tersimpan") && !fired().length, "tersimpan");
+await run(WAIT, g);
+ok(fired().length === 1 && sends().length === 1, `baru dimatikan, gak disuruh nyatet lagi: ${fired().length} ${sends().length}`);
+
+g = start(); await g.tick();
+M.shared["pixel-hq.note"] = true;
+await run(WAIT, g);
+ok(!sends().length && M.shared["pixel-hq.power-status"].wait === "belum ada staf yang kerja", "belum ada yang kerja");
+M.agents[1].status = "working"; await run(1, g); M.agents[1].status = "idle"; await run(WAIT, g);
+M.files.set("/home/.local/state/pixel-hq/last/t2.json", j({ at: Math.floor(now / 1000), text: "Sudah dicatat." })); now += 20000; await run(1, g);
+ok(sends().length === 1 && !M.shared["pixel-hq.note"] && !fired().length, "selesai kilat terbaca dari balasannya; catatan saja gak matiin");
+
+for (const [why, spoil] of [["10 menit", () => { now += NOTE_LIMIT_MS + 1000; }], ["ketutup", () => { M.agents = []; }]]) {
+  g = start(); await g.tick();
+  M.shared["pixel-hq.note"] = true; M.shared["pixel-hq.power"] = "shutdown";
+  M.agents[0].status = "working"; await run(1, g); M.agents[0].status = "idle"; await run(WAIT, g);
+  spoil(); await run(WAIT, g);
+  ok(!fired().length && !M.shared["pixel-hq.power"] && M.notes.some((n) => n.title === "Simpan catatan gagal"), `gagal (${why}): tetap nyala`);
+}
+
+g = start(); await g.tick(); M.hcCode = 1;
+M.shared["pixel-hq.note"] = true; M.shared["pixel-hq.power"] = "shutdown";
+M.agents[0].status = "working"; await run(1, g); M.agents[0].status = "idle"; await run(WAIT * 2, g);
+ok(!fired().length && sends().length === 1 && !M.shared["pixel-hq.note"], "gagal kirim: tetap nyala");
 Date.now = realNow;
 
 print(`${passed} lolos, ${failed} gagal`);
