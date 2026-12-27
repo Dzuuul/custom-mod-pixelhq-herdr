@@ -32,19 +32,19 @@ const HIASAN = [[".#.#.", "#####", "#####", ".###.", "..#.."], ["..#..", "..#.."
 const { w: W, h: H } = PETAK, o = [];
 MOTIVASI.forEach((teks, i) => {
   const y0 = i * H, [kertas, lipat] = KERTAS[i % KERTAS.length];
-  o.push(kotak(8, y0 + 10, W - 12, H - 14, "#5e4128"), kotak(6, y0 + 6, W - 12, H - 14, kertas), kotak(6, y0 + H - 12, W - 12, 4, lipat),
-    kotak(W / 2 - 4, y0 + 2, 8, 8, "#c0424e"), kotak(W / 2 - 4, y0 + 2, 4, 4, "#f38ba8")); // paku
-  const baris = bungkus(teks.toUpperCase(), (W - 24) / U), tinggi = baris.length * JARAK - (JARAK - TINGGI);
-  if (baris.length > 5 || baris.some((b) => lebar(b) > (W - 24) / U)) throw new Error(`Kepanjangan: ${teks}`);
-  const hias = baris.length <= 4, total = tinggi + (hias ? 9 : 0);
-  let y = y0 + 12 + Math.floor((H - 26 - total * U) / 2 / U) * U, d = "";
+  o.push(kotak(4, y0 + 6, W - 6, H - 8, "#5e4128"), kotak(2, y0 + 4, W - 6, H - 8, kertas), kotak(2, y0 + H - 6, W - 6, 2, lipat),
+    kotak(W / 2 - 4, y0, 6, 6, "#c0424e"), kotak(W / 2 - 4, y0, 2, 2, "#f38ba8")); // paku
+  const baris = bungkus(teks.toUpperCase(), (W - 14) / U), tinggi = baris.length * JARAK - (JARAK - TINGGI);
+  if (baris.length > 4 || baris.some((b) => lebar(b) > (W - 14) / U)) throw new Error(`Kepanjangan: ${teks}`);
+  const hias = baris.length <= 2, total = tinggi + (hias ? 9 : 0);
+  let y = y0 + 6 + Math.floor((H - 12 - total * U) / 2 / U) * U, d = "";
   const cap = (rows, x, y) => rows.map((r, a) => [...r.matchAll(/#+/g)].map((m) => `M${x + m.index * U} ${y + a * U}h${m[0].length * U}v${U}h-${m[0].length * U}z`).join("")).join("");
   for (const b of baris) {
-    let x = W / 2 - Math.floor(lebar(b) / 2) * U;
+    let x = W / 2 - 1 - Math.floor(lebar(b) / 2) * U;
     for (const ch of b) { d += cap(pola(ch), x, y); x += (pola(ch)[0].length + 1) * U; }
     y += JARAK * U;
   }
   o.push(`<path d="${d}" fill="#2a2238"/>`);
-  if (hias) o.push(`<path d="${cap(HIASAN[i % 2], W / 2 - 5, y + 2 * U)}" fill="${i % 2 ? "#c9822b" : "#c0424e"}"/>`);
+  if (hias) o.push(`<path d="${cap(HIASAN[i % 2], W / 2 - 6, y + 2 * U)}" fill="${i % 2 ? "#c9822b" : "#c0424e"}"/>`);
 });
 writeFileSync(new URL("motivasi.svg", DIR), `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H * MOTIVASI.length}" viewBox="0 0 ${W} ${H * MOTIVASI.length}" shape-rendering="crispEdges">${o.join("")}</svg>\n`);
