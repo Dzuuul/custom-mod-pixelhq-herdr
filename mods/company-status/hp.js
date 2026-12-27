@@ -187,7 +187,7 @@ export function cardOf(t, loud, folder) {
   if (t.agentName) c.a = cut(t.agentName, 24);
   if (folder && ["jalan", "cek", "nanya"].includes(s)) c.d = leafOf(folder);
   if (s === "nanya") {
-    c.q = tail(t.result, 900);
+    c.q = tail(t.question || t.result, 900);
     const ch = (Array.isArray(t.choices) ? t.choices : []).filter((x) => typeof x === "string" && x.trim()).slice(0, 5);
     if (ch.length) c.c = ch.map((x) => cut(x, 300));
     if (loud) c.l = 1;

@@ -157,7 +157,6 @@ export function asksBack(text) {
   const last = (lines.pop() ?? "").replace(/[\s*_`"'”’)\]]+$/u, "");
   return /[?？]$/.test(last);
 }
-export const lastLine = (text) => String(text ?? "").split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
 
 // Tombol jawaban cepat buat kartu PERLU JAWABAN, dari pertanyaan agent. [] = gak ada yang jelas (kotak isian tetap ada).
 //  1. pilihan bernomor/berhuruf tepat sebelum pertanyaan yang minta milih ("1. ...", "B) ...", "- **A.** ...")
@@ -167,7 +166,29 @@ const plain = (s) => String(s ?? "").replace(/[*_`]+/g, "").replace(/\s+/g, " ")
 const ASK_LEAD = /^(?:(?:jadi|oke|ok|terus|nah|kalau gitu|kalau begitu|so|then)[, ]+)?(?:kamu |anda |lo |lu )?(?:mau|maunya|apakah|boleh|perlu|sebaiknya|enaknya|lebih baik|lebih suka|prefer|should i|do you want(?: me)? to|would you like(?: me)? to|would you prefer|shall i|want me to|do you prefer)\s+/i;
 const PICK_LEAD = /^(?:pakai|pake|pilih|ambil|use|go with)\s+/i;
 const PICKS = /pilih|yang mana|mana yang|opsi|nomor|which|option|prefer/i;
-const YES_NO = /^(?:mau|apakah|boleh|perlu|lanjut|bisa|oke|setuju|should|do you|shall|want|would you|can i|may i|is it ok|is that ok|ready|siap)\b/i;
+const YES_NO = /^(?:(?:kamu|anda|lo|lu)\s+)?(?:mau|apakah|apa|boleh|perlu|lanjut|bisa|oke|setuju|saya|aku|(?:gimana|bagaimana) kalau|should|do you|shall|want|would you|can i|may i|is it ok|is that ok|ready|siap)\b/i;
+// Awal pertanyaannya bisa di tengah kalimat: "Setelah dicoba dan cocok, boleh saya commit?"
+const MID_ASK = /^.*?,\s+(?=(?:(?:kamu|anda) )?(?:mau|maunya|apakah|boleh|perlu|sebaiknya|setuju|should i|do you want|shall i|would you|can i|may i)\b)/i;
+// Minta isian ("berapa batasnya?"): ya/gak gak menjawabnya, jadi sarannya nyerahin ke staf.
+const OPEN_ASK = /(?:^|\s)(?:berapa|kapan|siapa|mana|(?:gimana|bagaimana)(?!\s+kalau)|kenapa|mengapa)\b|\sapa\b|(?:^|\band )(?:what|which|how|when|where|who)\b/i;
+const OPTION = /^(?:[-*•]\s+)?(?:\*\*|__)?(?:opsi |option |pilihan )?([1-9]|[A-Ea-e])(?:\*\*|__)?[.):](?:\*\*|__)?\s+(.+)$/i;
+
+// Pertanyaannya aja dari balasan yang diakhiri pertanyaan: kalimat tanya di ujungnya, plus pilihannya kalau disuruh milih.
+// Pertanyaan yang pendek banget ("Lanjut?") dibawa bareng kalimat sebelumnya, biar jelas lanjut apa.
+export function questionOf(text) {
+  const lines = String(text ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return "";
+  const clean = (s) => s.replace(/\*\*|`/g, "").replace(/^(?:#+|[-*•>])\s+/, "").trim();
+  const parts = clean(lines[lines.length - 1]).split(/(?<=[.!?？])\s+(?=["'“(]?\p{Lu})/u);
+  let from = parts.length - 1;
+  while (from > 0 && /[?？]["'”)]*$/.test(parts[from - 1])) from--;
+  if (parts.slice(from).join(" ").length < 25 && from > 0) from--;
+  let ask = parts.slice(from).join(" ");
+  const before = lines.slice(-13, -1), opts = before.filter((l) => OPTION.test(l)).slice(-5);
+  if (PICKS.test(lines[lines.length - 1]) && opts.length >= 2) return [...opts.map((l) => cut(clean(l), 160)), ask.slice(-600)].join("\n");
+  if (ask.length < 25 && before.length) ask = `${clean(before[before.length - 1]).slice(-300)}\n${ask}`;
+  return ask.slice(-600);
+}
 export function answerChoices(text) {
   const lines = String(text ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return [];
@@ -175,12 +196,12 @@ export function answerChoices(text) {
   if (PICKS.test(last)) {
     const opts = [];
     for (const l of lines.slice(-13, -1)) {
-      const m = /^(?:[-*•]\s+)?(?:\*\*|__)?(?:opsi |option |pilihan )?([1-9]|[A-Ea-e])(?:\*\*|__)?[.):](?:\*\*|__)?\s+(.+)$/i.exec(l);
+      const m = OPTION.exec(l);
       if (m) opts.push(`${m[1]}. ${plain(m[2])}`.slice(0, 300));
     }
     if (opts.length >= 2) return opts.slice(-5);
   }
-  const sentence = last.split(/[.!:;]\s+/).pop() ?? "";
+  const whole = last.split(/[.!:;]\s+/).pop() ?? "", sentence = YES_NO.test(whole) ? whole : whole.replace(MID_ASK, "");
   const parts = sentence.replace(ASK_LEAD, "").split(/\s+(?:atau|or)\s+/i);
   if (parts.length >= 2 && parts.length <= 4 && parts[0]) {
     const list = parts[0].split(/,\s*/); // "A, B, atau C"
@@ -190,6 +211,7 @@ export function answerChoices(text) {
     const all = [first, ...list.slice(1), ...parts.slice(1)].map((s) => s.replace(PICK_LEAD, "").replace(/^[,\s]+|[,\s]+$/g, "")).filter(Boolean);
     if (all.length >= 2 && all.every((s) => s.length <= 60)) return all.slice(0, 5);
   }
+  if (OPEN_ASK.test(sentence)) return ["Pakai saranmu aja"];
   if (YES_NO.test(sentence)) return ["Ya, lanjut", "Gak usah"];
   return [];
 }
@@ -268,7 +290,7 @@ export function nextRun(atTime, repeat, fromMs) {
 // Hasil dari satu kali jalan, dibuang waktu task dijalankan (lagi). Sama persis dengan RUNTIME di company-kanban/main.js (dicek v32.test.js).
 export const RUNTIME = ["sentAt", "agent", "seen", "byTab", "oldPanes", "finishedAt", "preIdx", "prevSaved", "prevModel", "prevEffort", "tries", "failed", "failedAt", "overdue", "result", "resultWanted", "resultAt",
   "startedAt", "stopWanted", "stopped", "asking", "askingSince", "askedMs", "held", "noHold", "notifyDone", "cost", "tokens", "costStart", "tokStart",
-  "checkWanted", "checking", "checkAt", "checkRounds", "checkOk", "checkLog", "idleAt", "fixAt", "overCost", "resultFrom", "choices", "diff", "git", "logged", "agentName", "ranModel",
+  "checkWanted", "checking", "checkAt", "checkRounds", "checkOk", "checkLog", "idleAt", "fixAt", "overCost", "resultFrom", "choices", "question", "diff", "git", "logged", "agentName", "ranModel",
   "reviewing", "reviewSkip", "reviewRounds", "reviewOk", "reviewErr", "reviewLog", "reviewCost", "mergeWanted", "merging", "mergeNext", "mergeRounds", "mergeErr", "merged", "dropWanted",
   "answered", "fromSpare", "splitWanted", "plan", "planErr", "planCost", "prWanted", "prBusy", "prUrl", "prDraft", "prState", "prCi", "trashWanted", "trashTries", "trashed", "duelWon", "duelLost", "impact", "impactWanted"];
 // Jalankan (atau ulangi) task: sama dengan KERJAKAN dan ULANGI di dialog kanban.
@@ -778,7 +800,7 @@ export class KanbanEngine {
       const endAsking = (t) => {
         if (!t.asking) return;
         t.askedMs = (t.askedMs ?? 0) + Math.max(0, now - (t.askingSince ?? now));
-        delete t.asking; delete t.askingSince; delete t.choices;
+        delete t.asking; delete t.askingSince; delete t.choices; delete t.question;
       };
       // agent yang kerjanya kilat (di antara dua putaran mesin) gak pernah kelihatan "working": balasannya yang lebih baru
       // dari pesan terakhir mesin juga berarti dia udah selesai
@@ -1137,6 +1159,7 @@ export class KanbanEngine {
           continue;
         }
         trackMeter(t);
+        if (t.asking && t.question == null && t.result) { t.question = questionOf(t.result); t.choices = answerChoices(t.result); changed = true; } // kartu dari versi sebelum 3.9.2
         if (t.asking) {
           // staf nanya balik: tunggu sampai dia kerja lagi (kamu udah jawab), atau udah ada balasan yang lebih baru
           // (jawaban yang dikerjakan kilat, di antara dua putaran mesin). Waktu nunggu ini gak dihitung ke batas waktu.
@@ -1244,14 +1267,16 @@ export class KanbanEngine {
           const j = hook ? await this.state(lastOf(t.agent), m ? 5000 : 0, m) : null;
           const fresh = j?.text && (t.resultAt != null ? j.at > t.resultAt : j.at * 1000 >= (t.sentAt ?? 0) - 5000);
           if (fresh) {
-            t.result = String(j.text).slice(0, 4000); t.resultAt = j.at; delete t.resultWanted; delete t.resultFrom; changed = true;
+            // kepanjangan: tengahnya yang dibuang, karena pertanyaan staf ada di ujung
+            const full = String(j.text);
+            t.result = full.length > 4000 ? `${full.slice(0, 2400)}\n…\n${full.slice(-1590)}` : full; t.resultAt = j.at; delete t.resultWanted; delete t.resultFrom; changed = true;
             const text = t.result.trim();
             if (AGENT_ERROR.test(text)) { delete t.notifyDone; delete t.checkWanted; t.column = "doing"; fail(t, `Agent error: ${text.split("\n")[0].slice(0, 80)}`); }
             else if (asksBack(text)) {
               delete t.notifyDone; delete t.finishedAt; delete t.checkWanted; delete t.idleAt; t.column = "doing"; t.asking = true; t.askingSince = now;
-              t.choices = answerChoices(text);
+              t.choices = answerChoices(text); t.question = questionOf(text);
               note(t, `${a ? name(a) : "Staf"} nanya balik, nunggu jawaban kamu`);
-              tell({ title: "Staf nanya balik", body: `${t.title}: ${lastLine(text).slice(0, 140)}`, level: "warning", timeout: 20000, action: { name: "mod.open", args: { name: "company-kanban" } } }, true);
+              tell({ title: "Staf nanya balik", body: `${t.title}: ${cut(t.question.split("\n").pop(), 200)}`, level: "warning", timeout: 20000, action: { name: "mod.open", args: { name: "company-kanban" } } }, true);
             }
           } else if (a && (!hook || now - since > SCREEN_AFTER)) {
             const text = await this.screen(t.agent);

@@ -49,7 +49,7 @@ const COLS = [
 // Field yang diisi mesin selama task jalan; dibuang tiap task dipindah atau diulang.
 const RUNTIME = ["sentAt", "agent", "seen", "byTab", "oldPanes", "finishedAt", "preIdx", "prevSaved", "prevModel", "prevEffort", "tries", "failed", "failedAt", "overdue", "result", "resultWanted", "resultAt",
   "startedAt", "stopWanted", "stopped", "asking", "askingSince", "askedMs", "held", "noHold", "notifyDone", "cost", "tokens", "costStart", "tokStart",
-  "checkWanted", "checking", "checkAt", "checkRounds", "checkOk", "checkLog", "idleAt", "fixAt", "overCost", "resultFrom", "choices", "diff", "git", "logged", "agentName", "ranModel",
+  "checkWanted", "checking", "checkAt", "checkRounds", "checkOk", "checkLog", "idleAt", "fixAt", "overCost", "resultFrom", "choices", "question", "diff", "git", "logged", "agentName", "ranModel",
   "reviewing", "reviewSkip", "reviewRounds", "reviewOk", "reviewErr", "reviewLog", "reviewCost", "mergeWanted", "merging", "mergeNext", "mergeRounds", "mergeErr", "merged", "dropWanted",
   "answered", "fromSpare", "splitWanted", "plan", "planErr", "planCost", "prWanted", "prBusy", "prUrl", "prDraft", "prState", "prCi", "trashWanted", "trashTries", "trashed", "duelWon", "duelLost", "impact", "impactWanted"];
 // Pilihan task yang boleh kosong; dibuang dulu tiap task disimpan dari form, lalu diisi lagi yang dipilih.
@@ -564,7 +564,7 @@ export default class Kanban extends View {
       if (!t || !t.asking || t.column !== "doing") return;
       const now = Date.now();
       t.askedMs = (t.askedMs ?? 0) + Math.max(0, now - (t.askingSince ?? now)); // nunggu jawaban gak dihitung ke durasi
-      delete t.asking; delete t.askingSince; delete t.choices; t.column = "done"; t.finishedAt = now; t.note = "Kamu tandai kelar";
+      delete t.asking; delete t.askingSince; delete t.choices; delete t.question; t.column = "done"; t.finishedAt = now; t.note = "Kamu tandai kelar";
       const back = [t.prevModel && `/model ${t.prevModel}`, t.prevEffort && `/effort ${t.prevEffort}`].filter(Boolean);
       if (t.agent && back.length) t.restore = back; // dikirim mesin kanban waktu stafnya nganggur
       if (t.mergeNext) { delete t.mergeNext; t.mergeWanted = true; }
@@ -852,14 +852,15 @@ export default class Kanban extends View {
   }
 
   // Kotak teks yang bisa dibuka-tutup (hasil kerja, output cek). `key` dipakai di this.open.
-  fold(key, title, color, text, tip) {
+  // `brief`: yang tampil waktu ringkas (bawaan: tiga baris pertama).
+  fold(key, title, color, text, tip, brief) {
     const t = theme(), opened = this.open.has(key);
-    const shown = opened ? text : text.split("\n").filter((l) => l.trim()).slice(0, 3).join("\n").slice(0, 280);
+    const shown = opened ? text : brief || text.split("\n").filter((l) => l.trim()).slice(0, 3).join("\n").slice(0, 280);
     return v_flex().id(key).gap(3).p(7).bg(t.background).rounded(4).cursor_pointer()
       .tooltip(opened ? "Klik buat ringkas" : tip)
       .on_click((_e, cx) => { if (opened) this.open.delete(key); else this.open.add(key); cx.notify(); })
       .child(div().text_size(9.5).font_bold().text_color(color).child(`${title} ${opened ? "▾" : "▸"}`))
-      .child(div().text_size(10.5).text_color(t.muted).child(shown + (!opened && shown.length < text.length ? " …" : "")));
+      .child(div().text_size(10.5).text_color(t.muted).child(shown + (!opened && !brief && shown.length < text.length ? " …" : "")));
   }
 
   card(task) {
@@ -940,7 +941,7 @@ export default class Kanban extends View {
         .when(Boolean(task.restore?.length), (el) => el.child(this.tag("ngembaliin model…", "#cba6f7"))))
       .when(Boolean(task.note), (el) => el.child(div().text_size(10).text_color(task.stopped || task.mergeErr ? "#fab387" : task.failed ? "#f38ba8" : asking ? "#f5c2e7" : held ? "#94e2d5" : checking ? CHECK_COLOR : task.column === "doing" ? "#f9b84a" : t.dim).child(task.note)))
       .when(Boolean(result), (el) => el.child(this.fold(`hasil-${task.id}`, `${asking ? "PERTANYAAN STAF" : "HASIL"}${task.resultFrom === "layar" ? " (dari layar terminal)" : ""}`,
-        asking ? "#f5c2e7" : "#a6e3a1", result, "Klik buat lihat hasil lengkap")))
+        asking ? "#f5c2e7" : "#a6e3a1", result, asking ? "Klik buat lihat balasan lengkapnya" : "Klik buat lihat hasil lengkap", asking ? task.question : "")))
       .when(Boolean(task.checkLog && (task.failed || task.checkRounds || task.checkOk)), (el) => el.child(this.fold(`cek-${task.id}`, `OUTPUT CEK${task.checkOk ? " (lolos)" : ""}`,
         task.checkOk ? "#a6e3a1" : CHECK_COLOR, task.checkLog, "Klik buat lihat output cek lengkap")))
       .when(Boolean(task.reviewLog), (el) => el.child(this.fold(`review-${task.id}`, task.reviewOk ? "CATATAN REVIEW" : "TEMUAN REVIEW",
