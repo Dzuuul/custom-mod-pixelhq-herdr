@@ -20,6 +20,7 @@ import { appHome, readTextFile, writeTextFile, shared, setShared, exec, window }
 import * as fs from "fs/promises";
 import { duckMood, duckWidth, DUCK_CENTER, BLOCKED_SCOWL, IDLE_SNOOZE, IDLE_URGE } from "./duck.js";
 import { PLAYS, svgAnimates } from "./animate.js";
+import { KURSI, CAMPUR } from "./kursi.js";
 
 export const SLOTS = [
   { id: "working", label: "Kerja", hint: "Lagi ngerjain task kamu" },
@@ -80,7 +81,7 @@ export const OWN_DIR = "pond-figures";
 export const SHIPPED_DIR = "mods/company-agents/figures";
 export const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;
 
-const empty = () => ({ default: DEFAULT_SET, spaces: {}, sets: {}, cast: true });
+const empty = () => ({ default: DEFAULT_SET, spaces: {}, sets: {}, cast: true, chair: CAMPUR });
 
 export function config() {
   const c = shared(KEY);
@@ -168,6 +169,7 @@ function parse(text) {
     spaces: json.spaces && typeof json.spaces === "object" ? json.spaces : {},
     sets: json.sets && typeof json.sets === "object" ? json.sets : {},
     cast: json.cast !== false,
+    chair: KURSI.some((k) => k.id === json.chair) ? json.chair : CAMPUR,
   };
 }
 

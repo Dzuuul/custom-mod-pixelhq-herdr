@@ -31,6 +31,7 @@ export const shared = (k) => M.shared[k];
 export const setShared = (k, v) => { M.shared[k] = v; return null; };
 export const appHome = () => "/cfg";
 export const home = () => "/home";
+export const div = () => null, image = div; // gpui-kit: tesnya cuma memakai hitungan
 M.known = []; // knownAgents()
 export const knownAgents = async () => M.known;
 export async function hc(args) {
