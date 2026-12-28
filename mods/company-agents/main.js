@@ -1305,6 +1305,7 @@ export default class Agents extends View {
     if (won.length) out.push(spot("wall-trophies", Lo.shelf.x, Lo.shelf.y - 12, won.length * 12, 14, `Piala: ${won.map((x) => x.name).join(" · ")}`, () => { setShared("pixel-hq.usage-tab", "rekap"); run("mod.open", { name: "company-usage" }); }));
     if (Lo.sign && o.needYou) out.push(spot("wall-sign", Lo.sign.x, Lo.sign.y, Lo.sign.w, Lo.sign.h,
       o.needYou ? `${o.needYou} ${o.needYou > 1 ? "agents need" : "agent needs"} you · click to see who` : "Gak ada yang nunggu kamu sekarang", () => this.openNeedsYou()));
+    if (Lo.foto) out.push(div().id("wall-foto").absolute().left(Lo.foto.x).top(Lo.foto.y).w(Lo.foto.w).h(Lo.foto.h).tooltip("Presiden Prabowo Subianto · Wakil Presiden Gibran Rakabuming Raka"));
     out.push(spot("wall-rack", Lo.rackX, Lo.rackTop, Lo.rackCab, Lo.base - Lo.rackTop,
       o.load ? `${o.load} running across the office (sub-agents and shell jobs) · click for the list` : "Gak ada yang jalan di background · klik buat lihat daftar", () => this.openWorkload()));
     const done = everyone.filter((a) => a.status === "done" && !this.settled.has(a.address));

@@ -177,7 +177,10 @@ export function sceneLayout(W, H, target = false) {
   // The board: a dot-matrix strip on the wall under the windows, between the plant and the water cooler, when there is room.
   const sill = winY + winH + 4, bx = x0 - 2, bw = cw - 8 - bx, bh = 16;
   const board = base - sill >= 30 && bw >= 96 ? { x: bx, y: snap(sill + Math.max(6, (base - sill - bh) / 2 - 4)), w: bw, h: bh } : null;
-  return { W, H, yH, base, rackX, rackW, rackCab, rackTop, cw, wins, buildings, two, cx, cy: 26, rr, sign, board, motto, goal, shelf: { x: x0 + 2, y: sill },
+  // Foto Presiden dan Wakil Presiden (foto.svg, 54 x 30) di tembok atas rak dan monitor; tembok yang pendek gak kebagian.
+  const fh = Math.min(30, rackTop - 22), fw = Math.round(fh * 1.8);
+  const foto = fh >= 20 ? { x: rackX + Math.floor((rackW - fw) / 2), y: Math.max(6, Math.floor((rackTop - 14 - fh) / 2)), w: fw, h: fh } : null;
+  return { W, H, foto, yH, base, rackX, rackW, rackCab, rackTop, cw, wins, buildings, two, cx, cy: 26, rr, sign, board, motto, goal, shelf: { x: x0 + 2, y: sill },
     cooler: { x: cw, y: base - 54, w: 20, h: 54 }, plant: { x: 0, y: base - 84, w: 36, h: 84 } };
 }
 
@@ -326,6 +329,8 @@ export function scene(W, H, opts = {}) {
   }
   // the pot
   L.push(r(px + 2, base - 18, 24, 18, "#8a5a3c"), r(px, base - 18, 28, 4, "#a06c48"), r(px + 4, base - 14, 20, 1, "#6f472f"));
+
+  if (Lo.foto) L.push(image("mods/company-agents/foto.svg").absolute().left(Lo.foto.x).top(Lo.foto.y).w(Lo.foto.w).h(Lo.foto.h));
 
   // The tech corner, with the office's load on the rack.
   L.push(...ledWall(Lo.rackX, Lo.rackW, base, Boolean(opts.music), Math.max(0, opts.load ?? 0)));

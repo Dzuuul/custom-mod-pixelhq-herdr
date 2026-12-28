@@ -24,6 +24,7 @@ const PIXEL_HQ_FILES = [
   "mods/company-agents/sholat.js",
   "mods/company-agents/kota.js",
   "mods/company-agents/led.js",
+  "mods/company-agents/foto.svg",
   "mods/company-agents/team.js",
   "mods/company-agents/tools.js",
   "mods/company-agents/panels.js",

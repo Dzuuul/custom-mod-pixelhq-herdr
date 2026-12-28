@@ -642,6 +642,8 @@ Di bawahnya ada model dan effort (mis. `Sonnet 5.5 · medium`), juga dari status
   [cahyadsn/wilayah](https://github.com/cahyadsn/wilayah), MIT); sebelum dipilih, kotanya ditebak dari zona waktu komputer.
   Waktunya dihitung sendiri di komputer (tanpa internet) dengan aturan Kemenag. Dibandingkan dengan jadwal Kemenag 28 Desember 2026 (507 daerah),
   bedanya paling banyak 1 menit, kecuali Pohuwato (2 menit) serta Nias Utara, Empat Lawang, dan Konawe Kepulauan (3 sampai 4 menit).
+- **Foto Presiden dan Wakil Presiden:** versi pixel, di tembok atas rak server. Panel yang pendek gak kebagian tempat. Gambarnya diubah
+  di `tools/gambar-foto.mjs`, lalu jalankan `node tools/gambar-foto.mjs`.
 - **Timer fokus:** klik jam dinding, **MULAI FOKUS 25 MENIT**. Bingkai jam jadi hijau dan sisa menitnya tampil di bawahnya. Kalau
   habis, kamu dikabari buat istirahat 5 menit, lalu dikabari lagi waktu istirahatnya kelar.
 - **Target kecil:** tulis satu target di popup jam yang sama, mis. `baca 1 halaman`. Tampil di bawah papan motivasi; klik buat
