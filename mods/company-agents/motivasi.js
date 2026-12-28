@@ -57,8 +57,8 @@ const HURUF = {
   "+": "... .#. ### .#. ...", "=": "... ### ... ### ...", "&": ".#.. #.#. .#.. #.#. .#.#", "%": "#..# ...# .##. #... #..#",
   ".": ". . . . #", ",": ".. .. .. .# #.", "!": "# # # . #", "?": "##. ..# .#. ... .#.", " ": ".. .. .. .. ..",
 };
-const pola = (ch) => { const p = HURUF[ch]; if (!p) throw new Error(`huruf "${ch}" gak bisa digambar`); return p.split(" "); };
-const lebar = (s) => [...s].reduce((n, ch) => n + pola(ch)[0].length + 1, -1);
+export const pola = (ch) => { const p = HURUF[ch]; if (!p) throw new Error(`huruf "${ch}" gak bisa digambar`); return p.split(" "); };
+export const lebar = (s) => [...s].reduce((n, ch) => n + pola(ch)[0].length + 1, -1);
 
 // Dibungkus per kata, lalu dipersempit selama jumlah barisnya tetap, biar baris-barisnya seimbang.
 function bungkus(teks, maks) {
