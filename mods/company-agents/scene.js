@@ -180,7 +180,10 @@ export function sceneLayout(W, H, target = false) {
   // Foto Presiden dan Wakil Presiden (foto.svg, 54 x 30) di tembok atas rak dan monitor; tembok yang pendek gak kebagian.
   const fh = Math.min(30, rackTop - 22), fw = Math.round(fh * 1.8);
   const foto = fh >= 20 ? { x: rackX + Math.floor((rackW - fw) / 2), y: Math.max(6, Math.floor((rackTop - 14 - fh) / 2)), w: fw, h: fh } : null;
-  return { W, H, foto, yH, base, rackX, rackW, rackCab, rackTop, cw, wins, buildings, two, cx, cy: 26, rr, sign, board, motto, goal, shelf: { x: x0 + 2, y: sill },
+  // Garuda Pancasila (garuda.svg, 38 x 35) di kiri foto, di atas dispenser; tengahnya setinggi tengah fotonya.
+  const gk = Math.min(fh / 30, (rackTop - 18) / 35), gw = Math.round(38 * gk), gh = Math.floor(35 * gk); // gak nyentuh radio di atas rak
+  const garuda = foto ? { x: foto.x - gw - 3, y: Math.max(4, foto.y - Math.floor((gh - fh) / 2)), w: gw, h: gh } : null;
+  return { W, H, foto, garuda, yH, base, rackX, rackW, rackCab, rackTop, cw, wins, buildings, two, cx, cy: 26, rr, sign, board, motto, goal, shelf: { x: x0 + 2, y: sill },
     cooler: { x: cw, y: base - 54, w: 20, h: 54 }, plant: { x: 0, y: base - 84, w: 36, h: 84 } };
 }
 
@@ -330,6 +333,7 @@ export function scene(W, H, opts = {}) {
   // the pot
   L.push(r(px + 2, base - 18, 24, 18, "#8a5a3c"), r(px, base - 18, 28, 4, "#a06c48"), r(px + 4, base - 14, 20, 1, "#6f472f"));
 
+  if (Lo.garuda) L.push(image("mods/company-agents/garuda.svg").absolute().left(Lo.garuda.x).top(Lo.garuda.y).w(Lo.garuda.w).h(Lo.garuda.h));
   if (Lo.foto) L.push(image("mods/company-agents/foto.svg").absolute().left(Lo.foto.x).top(Lo.foto.y).w(Lo.foto.w).h(Lo.foto.h));
 
   // The tech corner, with the office's load on the rack.

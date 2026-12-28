@@ -15,7 +15,7 @@ antarmuka berbahasa Indonesia santai, papan kanban yang bisa menyuruh agent kerj
 | --- | --- |
 | **Bahasa Indonesia santai/gaul** di semua tampilan: status bar, sidebar, panel, form rekrut, editor figur, lembar hotkey, notifikasi updater, nama jabatan | semua mod `company-*` |
 | **Nama staf acak dan unik**: tiap terminal baru (staf baru / sesi baru) dapat nama orang, binatang, atau peliharaan yang belum dipakai staf lain | `company-agents/names.js`, `company-pane` |
-| **[Karakter per staf](#karakter-per-staf)** (2.10): 111 karakter piksel yang ngikutin nama staf (binatang, orang, peliharaan), bisa dimatikan | `company-agents/cast.js`, `duck.js` |
+| **[Karakter per staf](#karakter-per-staf)** (2.10): 131 karakter piksel yang ngikutin nama staf (binatang, orang, peliharaan, pahlawan super), bisa dimatikan | `company-agents/cast.js`, `duck.js` |
 | **Pencarian staf dua bahasa**: `ngetik`, `santai`, `kelar`, `nunggu` dan padanan Inggrisnya sama-sama jalan | `company-agents` |
 | **Papan Kanban** (dialog 3 kolom + panel kanan) dan mesin yang mengirim task ke staf, dengan **EDIT**, **STOP**, dan **LIHAT** di kartu | `company-kanban`, `company-status/kanban.js`, `layouts/pixel-hq.json` |
 | Kanban yang **tahu kapan berhenti**: task ditahan kalau usage Claude hampir habis, kartu **PERLU JAWABAN** kalau staf nanya balik, batas waktu yang bisa menghentikan agent, dan biaya/token per task | `company-status/kanban.js`, `company-kanban` |
@@ -578,8 +578,8 @@ terminal, tombolnya jadi **BUKA TERMINALNYA ▸**. Sesi WSL dibuka di distro WSL
 
 ## Nama staf
 
-Tiap terminal yang belum punya nama otomatis dikasih nama acak dari daftar ±110 nama orang, binatang, dan
-peliharaan (`mods/company-agents/names.js`). Nama gak boleh kembar antar staf; kalau semua nama dasar sudah
+Tiap terminal yang belum punya nama otomatis dikasih nama acak dari daftar ±130 nama orang, binatang,
+peliharaan, dan pahlawan super (`mods/company-agents/names.js`). Nama gak boleh kembar antar staf; kalau semua nama dasar sudah
 terpakai, ditambah angka (`Mochi 2`). Namanya muncul di meja staf, header panel, kanban, dan dialog usage,
 dan bisa dicari lewat kotak "Cari staf".
 
@@ -595,6 +595,8 @@ Bentuk tiap staf ngikutin **namanya**, di kantor, daftar agent, dan header panel
 - **Binatang** jadi binatangnya: Rusa bertanduk, Rangkong berparuh besar, Gajah berbelalai, Harimau loreng, Kunang menyala.
 - **Orang** (Citra, Budi, Lestari, ...) punya rambut, hijab, peci, topi, kacamata, warna kulit, dan baju sendiri-sendiri.
 - **Peliharaan** (Mochi, Oreo, Boba, ...) jadi kucing, anjing, hamster, kelinci, atau singa dengan corak sendiri.
+- **Pahlawan super** (3.13): 20 karakter orisinal bertema benda dan alam. Lampion, Ombak, Karang, Nyi Kaktus, Meteor, Beliung, Gerhana,
+  Colokan, Kecubung, Glitch, Teko Blirik, Layang, Madam Payung, Rantang, Kang Radio, Gunungan, Satelit, Tembok Api, Tinta, Gembok.
 
 Nama yang sama selalu dapat karakter yang sama, juga setelah Herdr dibuka ulang. **Ganti nama = ganti karakter**: klik nama di
 header panel dan tulis `Rusa`. Kata umum juga dikenali (`Kucing Oren`, `Pak Singa`). Nama lain jadi orang yang dirakit
@@ -604,6 +606,8 @@ dari namanya. `Mochi 2` bentuknya sama dengan `Mochi`.
   Antigravity, emas Hermes, ungu yang lain. Sub-agent di depan meja tetap digambar sesuai programnya.
 - **Galeri dan saklarnya** di dialog Figur kolam (ikon bebek di atas daftar agent, atau klik kanan karakternya), tab
   **Karakter**. Pilih `Seragam, ikut program` buat balik ke tampilan lama.
+- **Kursi** (3.13): tiga model, yaitu jaring ergonomis, gaming, dan direktur. Bawaannya bergiliran tiap meja; pilih satu model buat semua
+  meja di dialog yang sama, tab **Kursi**. Gambarnya diubah di `tools/gambar-kursi.mjs`, lalu jalankan `node tools/gambar-kursi.mjs`.
 - Space yang pakai set gambar atau emoji sendiri tetap pakai set itu di kantor.
 
 ## Label "Ngerjain <folder>"
@@ -644,6 +648,7 @@ Di bawahnya ada model dan effort (mis. `Sonnet 5.5 · medium`), juga dari status
   bedanya paling banyak 1 menit, kecuali Pohuwato (2 menit) serta Nias Utara, Empat Lawang, dan Konawe Kepulauan (3 sampai 4 menit).
 - **Foto Presiden dan Wakil Presiden:** versi pixel, di tembok atas rak server. Panel yang pendek gak kebagian tempat. Gambarnya diubah
   di `tools/gambar-foto.mjs`, lalu jalankan `node tools/gambar-foto.mjs`.
+- **Garuda Pancasila** (3.13): pajangan pixel di kiri foto Presiden, muncul bareng fotonya. Gambarnya diubah di `tools/gambar-garuda.mjs`.
 - **Timer fokus:** klik jam dinding, **MULAI FOKUS 25 MENIT**. Bingkai jam jadi hijau dan sisa menitnya tampil di bawahnya. Kalau
   habis, kamu dikabari buat istirahat 5 menit, lalu dikabari lagi waktu istirahatnya kelar.
 - **Target kecil:** tulis satu target di popup jam yang sama, mis. `baca 1 halaman`. Tampil di bawah papan motivasi; klik buat

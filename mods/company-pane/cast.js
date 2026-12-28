@@ -1,5 +1,5 @@
 // Karakter per staf: bentuknya ngikutin nama staf (names.js). Rusa bertanduk, Rangkong berparuh besar, Citra dan Budi jadi
-// orang dengan rambut dan baju sendiri, Oreo jadi kucing hitam putih. Nama yang sama selalu dapat karakter yang sama.
+// orang dengan rambut dan baju sendiri, Oreo jadi kucing hitam putih, Lampion jadi pahlawan super. Nama yang sama selalu dapat karakter yang sama.
 //
 // Di sini cuma gambarnya, sebagai data: kotak [x, y, w, h, warna] di kanvas badan 250 x 200 yang sama dengan duck.js.
 // Gerak, mata, tangan, dan alat di mejanya tetap digambar duck.js. Waktu ngetik, laptop menutup mulai y = 100, jadi ciri
@@ -482,12 +482,183 @@ const PETS = {
   Tobi: dog("#FAFAF7", { belly: WHITE, muzzle: WHITE, ear: "#2E2C36", extra: dots([[7, 2.5], [11, 3.5], [15, 2.5], [18, 5], [5, 13], [19, 14], [6, 17], [18, 17.5], [6.5, 9]], "#2E2C36", 1.5, 1.5) }),
 };
 
+// ---- Pahlawan super -------------------------------------------------------------
+// Semuanya karakter orisinal: temanya benda dan alam, namanya bikinan sendiri.
+
+const GOLD = "#F2B632", STEEL = "#B4BDCC", NIGHT = "#1B1D2B";
+// Kostum: jubah di belakang lengan, badan, sabuk dengan kepalanya, dan kerah.
+function suit(p, c, { cape, belt, buckle = GOLD, collar } = {}) {
+  if (cape) { p.m(2.5, 12, 3, 8, cape); p.m(1, 15.5, 3, 4.5, cape); }
+  p.o(4, 11.5, 17, 8.5, c);
+  if (belt) { p.f(4, 17, 17, 1.5, belt); p.f(11, 16.5, 3, 2.5, buckle); }
+  if (collar) p.f(7, 11.5, 11, 1, collar);
+}
+
+const HEROES = {
+  Lampion: (p) => { // kepala lampion kertas yang menyala
+    const r = "#E5533D", d = tone(r, -.25);
+    suit(p, "#27336B", { cape: GOLD, belt: GOLD, buckle: r });
+    p.o(3, 1, 19, 11, r, 3); for (const x of [6, 9, 15.5, 18.5]) p.f(x, 1.5, .5, 10, d);
+    p.o(5, 4, 15, 5.5, "#FFDF94", 2); p.f(8, 0, 9, 1.5, GOLD); p.f(9, 11.5, 7, 1, GOLD); p.f(12, 12.5, 1, 3, r); p.f(11, 10, 3, .5, d);
+    return { arm: "#27336B", hand: GOLD, leg: "#1D2650" };
+  },
+  Ombak: (p) => { // rambutnya ombak yang lagi pecah
+    const b = "#1E86C8", w = "#E9FBFF", s = SKIN[2];
+    suit(p, "#F58A5E", { belt: b, buckle: w }); p.f(6, 13.5, 2, 1, w); p.f(8, 14.5, 2, 1, w); p.f(10, 13.5, 2, 1, w);
+    p.o(5, 2.5, 15, 9.5, s, 1.5); p.o(3, 1, 19, 4, b, 1.5); p.o(16, 0, 8.5, 7, b, 2.5); p.o(18, 2, 4, 3.5, w, 1.5); p.o(18, 3, 2.5, 2, b, .5);
+    p.f(5, 0.5, 11, 1, w); p.f(3, 1.5, 3, 1, w); p.f(5, 5, 15, 3.5, "#134E86"); p.m(3.5, 4.5, 1.5, 3, b);
+    return { white: WHITE, arm: "#F58A5E", hand: "#134E86", leg: "#134E86", mouth: "#8E3B3B" };
+  },
+  Karang: (p) => { // mahkota terumbu karang
+    const k = "#FF7DA0", c = "#38BFAE";
+    suit(p, "#6D45A8", { belt: k, buckle: WHITE }); for (const x of [6, 8, 10, 12]) p.f(x, 12.5, 1, 1, WHITE);
+    p.m(5, 0, 1.5, 4, k); p.m(2.5, 1, 1, 2.5, k); p.m(2.5, 2.5, 3, 1, k); p.m(8, 1, 1.5, 3, k); p.f(12, 0, 1, 3, k); p.f(10.5, 1, 4, .5, k);
+    p.o(4, 3, 17, 9, c, 2); p.om(2.5, 6, 2, 3, "#2A9789", .5); p.m(6, 3.5, 1.5, 1, "#8FEBD9"); p.m(5.5, 9, 2, 1, k); p.f(10.5, 9.5, 4, .5, "#1D6B62");
+    return { white: "#EFFFFB", eye: "#1D3F5E", arm: "#6D45A8", hand: c, leg: "#4E2F80" };
+  },
+  "Nyi Kaktus": (p) => { // berduri, berbunga, bajunya pot tanah liat
+    const g = "#55A85C", d = tone(g, -.25), pot = "#CF6B3F";
+    p.o(4.5, 12, 16, 8, pot, 1); p.f(3.5, 11.5, 18, 2, tone(pot, .2)); for (let x = 5; x < 15; x += 3) p.f(x, 15.5, 1.5, 1, "#F4D9A0");
+    p.om(.5, 3.5, 2.5, 4.5, g); p.m(2, 6.5, 3, 1.5, g); p.o(4, 1.5, 17, 10.5, g, 3); for (const x of [6, 12, 18]) p.f(x, 2.5, .5, 8.5, d);
+    for (const [x, y] of [[9, 3], [15, 3], [5, 8.5], [9.5, 10], [15, 10], [19.5, 8.5]]) p.f(x, y, .5, 1, CREAM);
+    p.f(10, 0, 5, 2, "#FF6FA6"); p.f(11.5, 0, 2, 1.5, "#FFE07A"); p.f(11, 9, 3, 1, "#C8324F");
+    return { arm: g, hand: d, leg: d };
+  },
+  Meteor: (p) => { // batu angkasa dengan retakan menyala
+    const v = "#5A5288", d = "#3E3863", c = "#62F2E4";
+    suit(p, "#262442", { belt: c, buckle: WHITE });
+    p.f(16, 0, 6, 2, "#FF7B3D"); p.f(18.5, 1, 6, 2.5, "#FFB347"); p.f(20, 3, 4, 2, "#FF7B3D"); p.f(20, 1.5, 3, 1, "#FFF0B0");
+    p.o(4, 2, 17, 10, v, 2); p.o(5, 2.5, 3.5, 1.5, d, .5); p.o(16.5, 9, 3, 2, d, .5); p.f(13.5, 2.5, 2, 1, d);
+    p.f(10.5, 2, .5, 3, c); p.f(11, 4.5, 2.5, .5, c); p.f(13, 5, .5, 2, c); p.f(5, 9.5, 3, .5, c); p.f(7.5, 10, .5, 2, c); p.f(11, 9.5, 3, .5, d);
+    return { white: "#D9FFFA", eye: "#1C1A33", arm: d, hand: c, leg: d };
+  },
+  Beliung: (p) => { // angin puting beliung
+    const a = "#CDEFE6", b = "#8ACBC0", d = "#5FA69C";
+    suit(p, "#3A5876", { belt: "#FF8E42", buckle: a });
+    p.o(6.5, 9, 12, 3, b); p.o(4.5, 6, 16, 4, a, 1.5); p.o(3, 3, 19, 4, b, 1.5); p.o(1, 0, 23, 4, a, 1.5);
+    p.f(4, 1.5, 9, .5, d); p.f(16, 2, 5, .5, d); p.f(11, 4.5, 8, .5, d); p.f(10, 8.5, 5, .5, d); p.f(8, 10.5, 6, .5, d);
+    p.f(5.5, 11.5, 14, 1.5, "#FF8E42"); p.f(20.5, 10.5, 4, 1.5, "#FF8E42"); p.f(22, 9.5, 3, 1, "#FF8E42");
+    return { arm: "#3A5876", hand: a, leg: "#2C4560" };
+  },
+  Gerhana: (p) => { // penjahat: matahari yang ketutup bulan
+    const k = "#171426", y = "#FFC24A";
+    suit(p, "#41245C", { cape: "#A33349", belt: y, buckle: k });
+    p.f(11.5, 0, 2, 13, y); p.o(2, .5, 21, 12, "#FF8038", 4); p.o(3, 1, 19, 11, y, 3.5); p.o(4.5, 1.5, 16, 10.5, k, 3);
+    p.f(17, 1.5, 2, 2, WHITE); p.f(16, 2, 4, 1, WHITE); p.m(6, 4, 3, .5, "#A33349"); p.f(10, 9.5, 5, .5, y);
+    return { white: "#FFE7A8", eye: "#A33349", arm: "#41245C", hand: k, leg: k };
+  },
+  Colokan: (p) => { // penjahat: colokan listrik
+    const y = "#F5CB3B", k = "#2C2F3D";
+    suit(p, k, { belt: y, buckle: STEEL }); p.o(6, 13, 6, 3, CREAM, 1); p.f(7.5, 14, 1, 1, k); p.f(9.5, 14, 1, 1, k);
+    p.m(6.5, 0, 2.5, 4, STEEL); p.m(6.5, 0, .5, 4, WHITE); p.m(7.5, 1, 1, 1, k);
+    p.o(3.5, 3, 18, 9, y, 1.5); p.f(4.5, 3, 16, 1, tone(y, -.25)); for (const x of [10, 12, 14]) p.f(x, 9.5, 1, 1.5, k); p.m(3.5, 6, .5, 3, tone(y, -.25)); p.m(5.5, 4.5, 4, .5, k);
+    return { arm: k, hand: y, leg: "#1E202B" };
+  },
+  Kecubung: (p) => { // mahkota batu kecubung
+    const a = "#8A48D0", b = "#B988F2", d = "#6630A3", s = "#F3D9EC";
+    suit(p, "#2BA585", { cape: d, belt: b, buckle: a }); p.o(7, 13, 3, 3, b, 1);
+    p.m(2.5, 3, 2, 7, d); p.m(5, 1, 2.5, 4, a); p.m(8, .5, 2.5, 4, d); p.f(11, 0, 3, 5, a); p.f(11.5, 0, 1, 4, b); p.m(5.5, 1.5, .5, 3, b); p.m(3, 4, .5, 4, b);
+    p.o(5, 3.5, 15, 8.5, s, 1.5); p.f(5, 3.5, 15, 1, d); p.f(11.5, 3.5, 2, 1.5, "#4DF0C0"); p.m(5.5, 8.5, 2, 1, "#EFA3C6");
+    return { eye: "#43206E", arm: "#2BA585", hand: s, leg: d, mouth: "#A8446F" };
+  },
+  Glitch: (p) => { // gambarnya geser dan ada piksel yang hilang
+    const k = "#262A3B", m = "#FF3F78", c = "#2FDCE8", g = "#B9FF66";
+    suit(p, "#4A5070", { belt: k, buckle: g }); p.f(6, 13, 3, 1.5, m); p.f(9, 14.5, 3, 1, c); p.f(5, 19, 4, 1, c);
+    p.f(3, 2, 17, 9.5, m); p.f(5, 2.5, 17, 9.5, c); p.f(4, 2, 17, 10, k);
+    p.f(1.5, 3, 5, 1, m); p.f(18, 9, 6, 1, c); p.f(9, .5, 4, 1, c); p.f(14, 1, 3, 1, m); p.f(2, 9.5, 2, 1, c); p.f(18.5, 2, 2.5, 1.5, null); p.f(4, 10.5, 2, 1.5, null);
+    p.f(10, 9.5, 2, 1, g); p.f(12.5, 9.5, 1, 1, g); p.f(14, 9.5, 1, 1, g); p.f(8, 3, 6, .5, "#4A5070");
+    return { white: g, eye: k, arm: k, hand: c, leg: m };
+  },
+  "Teko Blirik": (p) => { // penjahat berkumis: teko enamel hijau bintik putih
+    const g = "#3E9470", k = "#2B2A33";
+    suit(p, "#8E3040", { cape: "#EBDDBF", belt: k });
+    p.f(.5, 3, 3, 1.5, g); p.f(1.5, 4, 2.5, 4.5, g); p.o(20, 3, 4.5, 7, k, 1); p.f(21, 4.5, 2, 4, null);
+    p.o(4, 2.5, 17, 9.5, g, 2); p.f(6.5, 1.5, 12, 1.5, tone(g, -.25)); p.o(11, 0, 3, 2, k, .5);
+    for (const [x, y] of [[6, 3.5], [10, 4], [14.5, 3.5], [19, 4.5], [5, 6.5], [12.5, 6], [19.5, 8], [5.5, 10], [18, 10.5]]) p.f(x, y, .5, .5, WHITE);
+    p.m(8, 8.5, 4.5, 1, k); p.m(7, 8, 1.5, 1, k); p.f(11.5, 10, 2, .5, "#1F5A43");
+    return { white: WHITE, arm: "#8E3040", hand: WHITE, leg: k };
+  },
+  Layang: (p) => { // layang-layang di belakang kepala, ekornya di bahu
+    const a = "#FF5F8A", b = "#FFC53A", s = SKIN[1];
+    suit(p, "#2F80D8", { belt: b, buckle: a });
+    for (const [y, w, h] of [[0, 2.5, 1], [1, 5.5, 1], [2, 8.5, 1.5], [3.5, 11, 1.5], [5, 12.5, 1.5]]) { p.f(12.5 - w, y, w, h, a); p.f(12.5, y, w, h, b); }
+    for (const [y, w, h] of [[6.5, 11.5, 1.5], [8, 9.5, 1.5], [9.5, 7.5, 1.5]]) { p.f(12.5 - w, y, w, h, b); p.f(12.5, y, w, h, a); }
+    p.f(12, 0, 1, 4, "#8A4B2F"); p.o(5.5, 3.5, 14, 8.5, s, 1.5); p.f(5.5, 3.5, 14, 1, "#33263A"); p.f(5.5, 5, 14, 3.5, "#2F80D8");
+    p.f(21.5, 11, 1.5, 1.5, b); p.f(23, 12.5, 1.5, 1.5, a); p.f(5.5, 13, 3, 1.5, b); p.f(8.5, 13, 3, 1.5, a);
+    return { white: WHITE, arm: "#2F80D8", hand: a, leg: "#1F5CA3", mouth: "#8E3B3B" };
+  },
+  "Madam Payung": (p) => { // penjahat: payung lebar di atas kepala
+    const u = "#7D2E68", d = tone(u, -.3), l = "#B8D94A", h = "#2E1B38", s = SKIN[0];
+    suit(p, h, { cape: l, belt: u }); for (const x of [8, 10, 12, 14]) p.f(x, 12.5, 1, 1, WHITE);
+    p.om(3.5, 5, 3, 7, h); p.o(5, 4, 15, 8, s, 1.5);
+    p.o(6, .5, 13, 2.5, u); p.o(2.5, 1.5, 20, 2.5, u); p.f(.5, 2.5, 24, 1.5, u); p.f(12, 0, 1, 1, GOLD);
+    p.f(10.5, 1, 4, 3, l); p.f(11, .5, 3, 1, l); p.m(3.5, 2.5, 3, 1.5, l); p.m(5, 1.5, 2.5, 1, l);
+    for (const x of [.5, 6.5, 14.5, 20.5]) p.f(x, 4, 4, .5, d); p.f(10.5, 4, 4, .5, d);
+    p.f(17, 9, 1, .5, h); p.f(11, 9, 3, 1, "#D12F56");
+    return { arm: h, hand: l, leg: h };
+  },
+  Rantang: (p) => { // robot rantang susun
+    const s = "#CBD3E0", d = "#8290A8", v = "#1D2536";
+    suit(p, d, { belt: "#FF7A45", buckle: s }); p.o(6, 13, 5, 3, v, .5); p.f(7, 14, 1, 1, "#7CF29C"); p.f(9, 14, 1, 1, "#FFC53A");
+    p.f(5, 0, 15, 1, "#FF7A45"); p.m(2.5, .5, 1, 11, "#5C6880"); p.m(3, .5, 3, .5, "#5C6880");
+    for (const y of [1.5, 5, 8.5]) { p.o(4, y, 17, 3.5, s, .5); p.f(4, y + 3, 17, .5, d); p.f(6, y + .5, 4, .5, WHITE); }
+    p.f(5, 5, 15, 3, v); p.m(2.5, 7.5, 1.5, 1.5, "#FF7A45"); for (const x of [9.5, 11, 12.5, 14]) p.f(x, 9.5, 1, 1, v);
+    return { white: "#7CF29C", eye: "#12442A", arm: s, hand: "#FF7A45", leg: "#5C6880" };
+  },
+  "Kang Radio": (p) => { // kepalanya radio, matanya pengeras suara
+    const t = "#2C9C93", k = "#1E2433", c = "#F6E6C2";
+    suit(p, c, { belt: "#D9553A", buckle: k }); p.f(12, 12.5, 1, 4, "#D9CBA5"); p.m(6, 13.5, 1.5, .5, "#D9553A");
+    p.f(18.5, 0, .5, 3, STEEL); p.f(18, 0, 1.5, 1, "#D9553A"); p.f(6, 1, 9, .5, STEEL); p.f(6, 1, .5, 2, STEEL); p.f(14.5, 1, .5, 2, STEEL);
+    p.o(2.5, 2.5, 20, 9.5, t, 1); p.om(4.5, 3.5, 7, 6, c, 1); p.m(5, 4, 6, 5, k); p.f(5, 10.5, 15, .5, c); p.f(14, 10, 1, 1.5, "#D9553A");
+    return { white: "#FFE9A8", eye: k, arm: c, hand: t, leg: k };
+  },
+  Gunungan: (p) => { // mahkota gunungan emas
+    const m = "#8A2335", y = "#E9B03C", s = SKIN[2];
+    suit(p, m, { cape: "#1F4F4A", belt: y, buckle: "#4DC9A8" }); p.om(1.5, 11, 4.5, 1.5, y, .5); p.o(7, 12.5, 4, 3, y, 1);
+    p.f(12, 0, 1, 1, y); p.o(10, .5, 5, 2, y, .5); p.o(7, 1.5, 11, 3, y); p.o(3.5, 3, 18, 9, y, 2);
+    p.o(8.5, 2.5, 8, 2, m, .5); p.f(12, 1.5, 1, 2, "#4DC9A8"); p.m(4.5, 5, 1, 5, m); p.o(6, 4.5, 13, 7.5, s, 1.5); p.f(6, 4, 13, 1, tone(y, -.25));
+    return { arm: s, hand: y, leg: "#1F4F4A", mouth: "#8E3B3B" };
+  },
+  Satelit: (p) => { // sayapnya panel surya, topinya piringan antena
+    const w = "#EEF2F8", b = "#2F62D9", o = "#FF8A33";
+    suit(p, w, { belt: o, buckle: b }); p.f(6, 13, 5, 1, o); p.f(6, 14.5, 3, .5, b);
+    p.m(3, 7, 2, 1, STEEL); p.m(0, 4, 3.5, 7, b); p.m(1.5, 4, .5, 7, "#8FB2FF"); p.m(0, 7, 3.5, .5, "#8FB2FF");
+    p.o(8, 0, 9, 1.5, STEEL, .5); p.o(9.5, 1, 6, 1.5, "#8894A8", .5); p.f(12, 2, 1, 1.5, STEEL); p.f(12, 0, 1, 1, "#FF4D4D");
+    p.o(4.5, 3, 16, 9, w, 2); p.o(5.5, 4, 14, 6, "#15233F", 1.5); p.f(12, 10.5, 1, .5, o);
+    return { white: "#A8E6FF", eye: "#15233F", arm: w, hand: o, leg: STEEL };
+  },
+  "Tembok Api": (p) => { // firewall: tembok bata dengan api di atasnya
+    const r = "#B54A34", l = "#E8C9A8", k = "#363A4C";
+    suit(p, k, { belt: "#FF9A2E", buckle: l });
+    p.f(5, 1.5, 15, 2.5, "#FF6A2B"); p.m(4.5, 1, 1.5, 3, "#FF6A2B"); p.m(8, 0, 2, 3, "#FF6A2B"); p.f(11.5, .5, 2, 3, "#FF6A2B"); p.m(6.5, 2, 1.5, 1.5, "#FFD24A"); p.f(10.5, 2, 4, 1.5, "#FFD24A");
+    p.f(4, 3.5, 17, 8.5, r); for (const y of [5, 8.5, 10]) p.f(4, y, 17, .5, l);
+    p.f(8, 3.5, .5, 1.5, l); p.f(16.5, 3.5, .5, 1.5, l); p.f(12, 5, .5, 3.5, l); p.f(8, 9, .5, 1, l); p.f(16.5, 9, .5, 1, l); p.f(12, 10.5, .5, 1.5, l);
+    return { white: "#FFF1C9", arm: r, hand: "#FF9A2E", leg: k };
+  },
+  Tinta: (p) => { // penjahat: botol tinta yang bocor
+    const k = "#1F2A78", g = "#CBE8F5", t = "#E8609C", c = "#C98B54";
+    suit(p, "#2B2F45", { cape: t, belt: k, buckle: g }); p.f(6, 12, 1.5, 4, k); p.f(8.5, 12, 1.5, 2.5, k); p.f(11, 12, 1, 3.5, k); p.f(6, 16.5, 1, .5, k);
+    p.o(8, 0, 9, 2.5, c, .5); p.f(8, 1.5, 9, .5, tone(c, -.3)); p.f(7, 2, 11, 1.5, g); p.o(3.5, 3, 18, 9, g, 1.5);
+    p.o(4.5, 4.5, 16, 7, k, 1); p.f(5, 4.5, 4, .5, g); p.f(13, 4.5, 4, .5, g); p.f(4, 4.5, .5, 5, WHITE); p.f(9.5, 9.5, 6, .5, t); p.f(15, 9, 1, .5, t);
+    return { white: WHITE, eye: k, arm: "#2B2F45", hand: k, leg: "#1B1D2B" };
+  },
+  Gembok: (p) => { // penjaga pintu: gembok kuningan
+    const y = "#DDA233", d = tone(y, -.28), k = "#33384C";
+    suit(p, k, { cape: "#2E8060", belt: STEEL, buckle: y });
+    p.o(6, 0, 13, 6, STEEL, 2); p.f(6.5, 1.5, .5, 3, WHITE); p.o(8.5, 1.5, 8, 5, null, 1);
+    p.o(3.5, 4, 18, 8, y, 1); p.f(4.5, 4, 16, .5, tone(y, .45)); p.f(4, 11, 17, 1, d); p.m(4.5, 5, .5, .5, d); p.m(4.5, 10, .5, .5, d);
+    p.o(11.5, 6, 2, 2, NIGHT, .5); p.f(12, 7.5, 1, 2.5, NIGHT); p.m(6, 4.5, 3.5, .5, d);
+    return { arm: k, hand: y, leg: NIGHT };
+  },
+};
+
 // ---- Dari nama ke karakter ----------------------------------------------------
 
 export const GROUPS = [
   { id: "binatang", label: "Binatang", names: Object.keys(BEASTS) },
   { id: "orang", label: "Orang", names: Object.keys(PEOPLE) },
   { id: "peliharaan", label: "Peliharaan", names: Object.keys(PETS) },
+  { id: "pahlawan", label: "Pahlawan super", names: Object.keys(HEROES) },
 ];
 
 // Kata umum yang dikenali juga di nama bikinan sendiri ("Kucing Oren", "Pak Singa").
@@ -526,7 +697,7 @@ export function castOf(name) {
   if (look) return look;
   if (!known || PEOPLE[known]) look = person(PEOPLE[known] ?? stranger(plain));
   else {
-    const p = painter(), own = (BEASTS[known] ?? PETS[known])(p);
+    const p = painter(), own = (BEASTS[known] ?? PETS[known] ?? HEROES[known])(p);
     const art = arts(p.g), skin = p.g[26][8] ?? CREAM; // warna badan di bahu kiri
     look = { ...art, ...own, eye: own.eye ?? INK, arm: own.arm ?? skin, hand: own.hand ?? skin, leg: own.leg ?? skin };
   }

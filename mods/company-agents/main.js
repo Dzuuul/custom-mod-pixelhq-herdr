@@ -5,7 +5,8 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import * as fs from "fs/promises";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, settings, notify, openOverlay, closeOverlay, props, window, layout, appHome, home, exec, readTextFile, writeTextFile, nextCommand, hc, knownAgents, checking } from "herdr";
-import { figureFor, load } from "./figures.js";
+import { figureFor, load, config as figures } from "./figures.js";
+import { kursiMeja, berkasKursi, UKURAN } from "./kursi.js";
 import { agentOf, speciesOf, duckWidth, duckMood, castWarm, mood, DUCK_CENTER, IDLE_SNOOZE, IDLE_URGE } from "./duck.js";
 import { scene, sceneLayout, yHorizon } from "./scene.js";
 import { MOTIVASI, MAKS_KALIMAT, urutan, periksa, lembar } from "./motivasi.js";
@@ -1305,6 +1306,7 @@ export default class Agents extends View {
     if (won.length) out.push(spot("wall-trophies", Lo.shelf.x, Lo.shelf.y - 12, won.length * 12, 14, `Piala: ${won.map((x) => x.name).join(" · ")}`, () => { setShared("pixel-hq.usage-tab", "rekap"); run("mod.open", { name: "company-usage" }); }));
     if (Lo.sign && o.needYou) out.push(spot("wall-sign", Lo.sign.x, Lo.sign.y, Lo.sign.w, Lo.sign.h,
       o.needYou ? `${o.needYou} ${o.needYou > 1 ? "agents need" : "agent needs"} you · click to see who` : "Gak ada yang nunggu kamu sekarang", () => this.openNeedsYou()));
+    if (Lo.garuda) out.push(div().id("wall-garuda").absolute().left(Lo.garuda.x).top(Lo.garuda.y).w(Lo.garuda.w).h(Lo.garuda.h).tooltip("Garuda Pancasila · Bhinneka Tunggal Ika"));
     if (Lo.foto) out.push(div().id("wall-foto").absolute().left(Lo.foto.x).top(Lo.foto.y).w(Lo.foto.w).h(Lo.foto.h).tooltip("Presiden Prabowo Subianto · Wakil Presiden Gibran Rakabuming Raka"));
     out.push(spot("wall-rack", Lo.rackX, Lo.rackTop, Lo.rackCab, Lo.base - Lo.rackTop,
       o.load ? `${o.load} running across the office (sub-agents and shell jobs) · click for the list` : "Gak ada yang jalan di background · klik buat lihat daftar", () => this.openWorkload()));
@@ -2263,6 +2265,7 @@ export default class Agents extends View {
     this.breakerList = [...breakers.keys()];
     const posOf = new Map();
     const monoF = "JetBrains Mono";
+    const chair = figures().chair;
     const pets = seated.map((a, i) => {
       // A pet keeps its desk: seats follow a stable order, not the status sort. The one being dragged follows the pointer.
       const { left, top } = this.drag?.moved && this.drag.addr === a.address ? { left: this.drag.x, top: this.drag.y } : desks.places.get(a.address);
@@ -2297,25 +2300,8 @@ export default class Agents extends View {
       // On a break the pet steps out onto a free spot of floor for a moment and comes right back, over and over.
       const away = this.out?.addr === a.address ? breakers.get(a.address) : null;
       const seat = div().relative().w(petW).h(PET + kk(28))
-        // Office chair seen from behind: a tall rounded back with a headrest, a lighter cushion with a centre seam,
-        // two rounded armrests, then a pole and a star base with wheels under the desk.
-        .child(div().absolute().left(ctr - petW * 0.4 - kk(2)).top(-kk(12)).w(petW * 0.8 + kk(4)).h(PET * 0.9 + kk(2)).rounded_t(11).bg("#1c1e2c"))
-        .child(div().absolute().left(ctr - kk(15)).top(-kk(17)).w(kk(30)).h(kk(11)).rounded_t(6).bg("#1c1e2c"))
-        .child(div().absolute().left(ctr - kk(13)).top(-kk(15)).w(kk(26)).h(kk(9)).rounded_t(5).bg("#4d5273"))
-        .child(div().absolute().left(ctr - petW * 0.4).top(-kk(10)).w(petW * 0.8).h(PET * 0.9).rounded_t(9).bg("#3c4054"))
-        .child(div().absolute().left(ctr - petW * 0.4 + kk(5)).top(-kk(1)).w(petW * 0.8 - kk(10)).h(PET * 0.9 - kk(12)).rounded_t(6).bg("#474c66"))
-        .child(div().absolute().left(ctr - kk(1)).top(kk(0)).w(kk(2)).h(PET * 0.9 - kk(13)).bg("#363a4f"))
-        .child(div().absolute().left(ctr - petW * 0.4 + kk(7)).top(-kk(8)).w(petW * 0.8 - kk(14)).h(kk(3)).rounded(2).bg("#60668a"))
-        .child(div().absolute().left(ctr - petW * 0.4 - kk(9)).top(PET * 0.34).w(kk(11)).h(kk(19)).rounded(4).bg("#1c1e2c"))
-        .child(div().absolute().left(ctr - petW * 0.4 - kk(7)).top(PET * 0.34 + kk(2)).w(kk(8)).h(kk(16)).rounded(3).bg("#32364b"))
-        .child(div().absolute().left(ctr - petW * 0.4 - kk(6)).top(PET * 0.34 + kk(3)).w(kk(6)).h(kk(3)).rounded(1).bg("#585e82"))
-        .child(div().absolute().left(ctr + petW * 0.4 - kk(2)).top(PET * 0.34).w(kk(11)).h(kk(19)).rounded(4).bg("#1c1e2c"))
-        .child(div().absolute().left(ctr + petW * 0.4 - kk(1)).top(PET * 0.34 + kk(2)).w(kk(8)).h(kk(16)).rounded(3).bg("#32364b"))
-        .child(div().absolute().left(ctr + petW * 0.4).top(PET * 0.34 + kk(3)).w(kk(6)).h(kk(3)).rounded(1).bg("#585e82"))
-        .child(div().absolute().left(ctr - kk(2)).top(PET * 0.84 + kk(8)).w(kk(4)).h(kk(10)).bg("#2b2f45"))
-        .child(div().absolute().left(ctr - kk(15)).top(PET * 0.84 + kk(18)).w(kk(30)).h(kk(4)).bg("#2b2f45"))
-        .child(div().absolute().left(ctr - kk(17)).top(PET * 0.84 + kk(22)).w(kk(5)).h(kk(4)).bg("#14172a"))
-        .child(div().absolute().left(ctr + kk(12)).top(PET * 0.84 + kk(22)).w(kk(5)).h(kk(4)).bg("#14172a"))
+        // The office chair: one picture per model (kursi.js), its middle lined up with the pet's.
+        .child(image(berkasKursi(kursiMeja(chair, order.indexOf(a.address), pick.colsUsed))).absolute().left(ctr - (UKURAN.w / 2) * pick.sc).top(-kk(UKURAN.atas)).w(kk(UKURAN.w)).h(kk(UKURAN.h)))
         // Cubicle panels on both sides of the desk.
         .child(div().absolute().left(-kk(9)).top(PET * 0.34).w(kk(5)).h(PET * 0.62).bg("#8b92b4"))
         .child(div().absolute().left(-kk(9)).top(PET * 0.34).w(kk(2)).h(PET * 0.62).bg("#aab1d2"))

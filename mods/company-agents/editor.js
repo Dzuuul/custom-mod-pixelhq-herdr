@@ -2,7 +2,7 @@
 // Opened from the duck button in the Agents header, or by right-clicking a figure.
 // Everything it changes is saved to ~/.config/herdr-app/pond-agents.json at once.
 
-import { div, svg } from "gpui-kit";
+import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, spaces, closeOverlay, props, knownAgents, run, appHome, shared, panes } from "herdr";
 import { MOODS, portrait, castWarm } from "./duck.js";
@@ -11,6 +11,7 @@ import {
   save, library, addPictures, openFolder,
 } from "./figures.js";
 import { GROUPS } from "./cast.js";
+import { KURSI, CAMPUR, UKURAN, berkasKursi } from "./kursi.js";
 import { PLAYS, svgToWebp } from "./animate.js";
 import { agentTaskArgv } from "./crew.js";
 
@@ -463,7 +464,7 @@ export class Editor {
         .child(this.chip(t, "cast-on", "Beda-beda, ikut nama staf", on, (cx) => this.setCast(cx, true)))
         .child(this.chip(t, "cast-off", "Seragam, ikut program", !on, (cx) => this.setCast(cx, false))))
       .child(div().text_size(12).text_color(t.muted)
-        .child("Ganti nama staf di header panelnya buat ganti karakter: namai dia \"Rusa\" dan dia jadi rusa. Nama lain jadi orang yang dirakit dari namanya. Warna kartu di dada dan logo laptopnya = programnya."))
+        .child("Ganti nama staf di header panelnya buat ganti karakter: namai dia \"Rusa\" dan dia jadi rusa. Tulis \"Meteor\" dan dia jadi pahlawan super. Nama lain jadi orang yang dirakit dari namanya. Warna kartu di dada dan logo laptopnya = programnya."))
       .child(h_flex().gap(6).children(groups.map((g) => this.chip(t, `cast-${g.id}`, g.label, g.id === group.id, (cx) => { this.group = g.id; this.page = 0; cx.notify(); })))
         .child(div().flex_1())
         .children(pages < 2 ? [] : Array.from({ length: pages }, (_, i) => this.chip(t, `cast-page-${i}`, String(i + 1), i === page, (cx) => { this.page = i; cx.notify(); }))))
@@ -472,6 +473,27 @@ export class Editor {
         v_flex().w(96).flex_none().p(6).gap(4).items_center().rounded(9).border(1).border_color(t.border).bg(t.background)
           .child(div().h(52).flex_none().child(portrait(n, 52) ?? div()))
           .child(div().w_full().text_center().truncate().text_size(11).text_color(t.muted).child(n)))));
+  }
+
+  // Model kursi di kantor: satu model buat semua meja, atau bergiliran.
+  chairTab(t, c) {
+    const S = 1.5, pet = 46 * S, box = UKURAN.w * S + 16, desk = 8 + (UKURAN.atas + 46 * 0.84) * S;
+    const pick = (id) => (_e, cx) => this.commit(cx, (n) => { n.chair = id; });
+    return v_flex().id("chair-body").flex_1().min_h(0).p(16).gap(12).overflow_y_scrollbar()
+      .child(h_flex().gap(8).items_center()
+        .child(this.chip(t, "chair-mix", "Campur, beda tiap meja", c.chair === CAMPUR, (cx) => pick(CAMPUR)(null, cx))))
+      .child(div().text_size(12).text_color(t.muted).child("Klik satu model buat dipakai di semua meja, atau pilih campur biar ketiganya bergiliran."))
+      .child(h_flex().gap(10).flex_wrap().children(KURSI.map((k, i) =>
+        v_flex().id(`chair-${k.id}`).w(190).flex_none().p(10).gap(6).items_center().rounded(9).border(1).cursor_pointer()
+          .border_color(c.chair === k.id ? t.accent : t.border).bg(t.background).hover((s) => s.bg(t.hover)).on_click(pick(k.id))
+          .child(div().relative().flex_none().w(box).h(8 + UKURAN.h * S)
+            .child(image(berkasKursi(k)).absolute().left(8).top(8).w(UKURAN.w * S).h(UKURAN.h * S))
+            .child(div().absolute().left(box / 2 - (pet * 125) / 240).top(8 + UKURAN.atas * S).child(portrait(["Danu", "Satelit", "Mega"][i], pet) ?? div()))
+            .child(div().absolute().left(0).top(desk).w(box).h(9 * S).bg("#646a8c"))
+            .child(div().absolute().left(0).top(desk).w(box).h(3 * S).bg("#7a81a6"))
+            .child(div().absolute().left(5).top(desk + 9 * S).w(box - 10).h(13 * S).bg("#3b3f5a")))
+          .child(div().text_size(12.5).text_color(t.foreground).child(k.label))
+          .child(div().w_full().text_center().text_size(11).text_color(t.dim).child(k.ket)))));
   }
 
   setCast(cx, on) { this.commit(cx, (c) => { c.cast = on; }); }
@@ -489,12 +511,13 @@ export class Editor {
           .child(div().text_size(11).text_color(t.dim).child("Karakter staf dan tampilan tiap status agent")))
         .child(div().flex_1())
         .child(tab("cast", "Karakter"))
+        .child(tab("chair", "Kursi"))
         .child(tab("sets", "Set"))
         .child(tab("spaces", "Space"))
         .child(div().id("close").ml(8).size(28).flex().items_center().justify_center().rounded(7).cursor_pointer()
           .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => closeOverlay(props().overlay)).child(svg(ICON("x")).size(14))))
-      .child(this.tab === "cast" ? this.castTab(t, c) : this.tab === "sets" ? this.setsTab(t, c) : this.spacesTab(t, c))
+      .child(this.tab === "cast" ? this.castTab(t, c) : this.tab === "chair" ? this.chairTab(t, c) : this.tab === "sets" ? this.setsTab(t, c) : this.spacesTab(t, c))
       .child(h_flex().h(30).px(16).flex_none().items_center().border_t(1).border_color(t.border).text_size(11).text_color(this.error ? t.blocked : t.dim)
         .child(this.error ?? "Tersimpan otomatis ke ~/.config/herdr-app/pond-agents.json"));
   }

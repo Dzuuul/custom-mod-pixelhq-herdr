@@ -1,4 +1,4 @@
-// Nama staf otomatis: tiap terminal (panel) yang belum punya nama dikasih nama orang/binatang/peliharaan acak.
+// Nama staf otomatis: tiap terminal (panel) yang belum punya nama dikasih nama orang/binatang/peliharaan/pahlawan acak.
 // Nama gak boleh kembar antar staf. Disimpan di pixel-hq-names.json (kunci = id panel), file yang sama dengan
 // nama dan jabatan yang diubah lewat header panel (company-pane), jadi nama bikinan kamu tetap menang.
 // Entri otomatis ditandai `auto: true`; kalau panelnya udah lama ilang, entri itu dibuang biar namanya bisa dipakai lagi.
@@ -17,6 +17,9 @@ export const NAMES = [
   "Mochi", "Kopi", "Bubu", "Oreo", "Cimol", "Pudding", "Boba", "Nugget", "Tempe", "Bakpao", "Cilok", "Donat", "Kiwi", "Momo",
   "Ciko", "Belang", "Manis", "Miko", "Coklat", "Tuyul", "Pelangi", "Cemong", "Gembul", "Si Pus", "Molly", "Bruno", "Luna",
   "Simba", "Nala", "Tobi",
+  // pahlawan super
+  "Lampion", "Ombak", "Karang", "Nyi Kaktus", "Meteor", "Beliung", "Gerhana", "Colokan", "Kecubung", "Glitch", "Teko Blirik",
+  "Layang", "Madam Payung", "Rantang", "Kang Radio", "Gunungan", "Satelit", "Tembok Api", "Tinta", "Gembok",
 ];
 
 const GONE_MS = 5 * 60 * 1000;
