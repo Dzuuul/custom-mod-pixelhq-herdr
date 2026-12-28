@@ -127,7 +127,7 @@ fi
 if [ "$MODE" = "purge" ]; then
   rm -f "$CFG/pixel-hq-kanban.json" "$CFG/pixel-hq-kanban-inbox.json" "$CFG/pixel-hq-kanban-inbox.json.lock" \
     "$CFG/pixel-hq-kanban-history.json" "$CFG/pixel-hq-kanban-templates.json"
-  rm -rf "$CFG/pixel-hq-kanban-img" "$CFG/pixel-hq-motivasi"
+  rm -rf "$CFG/pixel-hq-kanban-img" "$CFG/pixel-hq-motivasi" "$CFG/pixel-hq-sholat"
   rm -rf "$HOME/.local/state/pixel-hq"
   echo "Data kanban (papan, rekap, template) dan riwayat usage dihapus"
 else

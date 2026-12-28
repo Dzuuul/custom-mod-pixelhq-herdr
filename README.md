@@ -147,7 +147,7 @@ Buka lewat tombol **KANBAN** (bar atas = panel kanan, status bar = dialog lebar)
 1. Tulis task-nya di satu kotak: baris pertama jadi judul, sisanya detail (**Shift+Enter** = baris baru, **Enter** = tambah).
    Kalau baris pertamanya panjang, judulnya cuma kalimat pertamanya. Lalu pilih:
    - **SPACE**: sesi/space yang mengerjakan,
-   - **STAF**: sesi terminal di space itu (pakai nama stafnya, mis. `Luna`), atau `otomatis`,
+   - **STAF**: sesi terminal di space itu (nama staf dan folder kerjanya, mis. `Danu(vendor-nikah)`), atau `otomatis`,
    - **MODEL** (opus/sonnet/haiku/fable) dan **EFFORT** (low…max), atau `bawaan`,
    - **PRIORITAS**: `tinggi` dikirim duluan kalau beberapa task nunggu staf yang sama,
    - **BATAS**: batas waktu kerja agent (10/30/60/120 menit), lalu **LEWAT BATAS**: `ingatkan` (notifikasi + kartu
@@ -636,6 +636,12 @@ Di bawahnya ada model dan effort (mis. `Sonnet 5.5 · medium`), juga dari status
 - **Papan motivasi:** di dinding kantor, di sebelah jendela. Kalimatnya ganti sendiri tiap menit, atau klik papannya. Tulis kalimatmu
   sendiri lewat jam dinding, **UBAH KALIMAT MOTIVASI** (satu per baris, pendek). Daftar bawaannya di `company-agents/motivasi.js`;
   habis mengubahnya jalankan `node tools/gambar-motivasi.mjs`.
+- **Jadwal sholat:** papan LED di atas dinding kantor, kayak di masjid. Isinya jam sekarang, teks berjalan (imsak, lima waktu, terbit,
+  kota, dan tanggal), dan hitung mundur ke sholat berikutnya. Begitu masuk waktu, 10 menit pertama isinya ajakan sholat. **Klik
+  papannya buat pilih kota atau kabupaten** (514 daerah di `company-agents/kota.js`, koordinat dari
+  [cahyadsn/wilayah](https://github.com/cahyadsn/wilayah), MIT); sebelum dipilih, kotanya ditebak dari zona waktu komputer.
+  Waktunya dihitung sendiri di komputer (tanpa internet) dengan aturan Kemenag. Dibandingkan dengan jadwal Kemenag 28 Desember 2026 (507 daerah),
+  bedanya paling banyak 1 menit, kecuali Pohuwato (2 menit) serta Nias Utara, Empat Lawang, dan Konawe Kepulauan (3 sampai 4 menit).
 - **Timer fokus:** klik jam dinding, **MULAI FOKUS 25 MENIT**. Bingkai jam jadi hijau dan sisa menitnya tampil di bawahnya. Kalau
   habis, kamu dikabari buat istirahat 5 menit, lalu dikabari lagi waktu istirahatnya kelar.
 - **Target kecil:** tulis satu target di popup jam yang sama, mis. `baca 1 halaman`. Tampil di bawah papan motivasi; klik buat

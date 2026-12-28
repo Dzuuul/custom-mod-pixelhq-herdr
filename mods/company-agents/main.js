@@ -9,6 +9,8 @@ import { figureFor, load } from "./figures.js";
 import { agentOf, speciesOf, duckWidth, duckMood, castWarm, mood, DUCK_CENTER, IDLE_SNOOZE, IDLE_URGE } from "./duck.js";
 import { scene, sceneLayout, yHorizon } from "./scene.js";
 import { MOTIVASI, MAKS_KALIMAT, urutan, periksa, lembar } from "./motivasi.js";
+import { keadaan, cariKota, jam } from "./sholat.js";
+import { Led, saveSvg, kotaSholat } from "./led.js";
 import { mulai, berhenti, maju, sesi, sisa, ubahTarget, centang } from "./fokus.js";
 import { Editor } from "./editor.js";
 import { checkPixelHqUpdate, executePixelHqUpdate } from "./updater.js";
@@ -125,13 +127,8 @@ const folderName = (cwd) => {
 };
 // Kalimat papan motivasi: buatan sendiri (dialog, shared "pixel-hq.motivasi" = { list, file }) atau bawaan.
 const mottoNow = () => { const m = shared("pixel-hq.motivasi"); return m?.list?.length && m.file ? m : { list: MOTIVASI, file: "mods/company-agents/motivasi.svg" }; };
-// Lembar gambarnya disimpan dengan nama dari isinya, karena image() mengingat gambar per nama file.
 async function drawMotto(list) {
-  const svg = lembar(list), dir = "pixel-hq-motivasi";
-  let h = 5381; for (let i = 0; i < svg.length; i++) h = ((h * 33) ^ svg.charCodeAt(i)) >>> 0;
-  const file = `${dir}/${h.toString(16)}.svg`, old = shared("pixel-hq.motivasi")?.file;
-  await fs.mkdir(`${appHome()}/${dir}`, { recursive: true }).catch(() => {});
-  if ((await readTextFile(`${appHome()}/${file}`).catch(() => null)) !== svg) await fs.writeFile(`${appHome()}/${file}`, svg);
+  const old = shared("pixel-hq.motivasi")?.file, file = await saveSvg("pixel-hq-motivasi", lembar(list));
   setShared("pixel-hq.motivasi", { list, file });
   if (old && old !== file) await fs.unlink(`${appHome()}/${old}`).catch(() => {});
 }
@@ -390,6 +387,13 @@ export default class Agents extends View {
       this.mottoInput.focus();
       return;
     }
+    if (props()?.sholat) {
+      this.cityInput = InputState.new({ placeholder: "Cari kota atau kabupaten, mis. bandung" });
+      this.cityInput.on("change", (_e, cx) => cx.notify());
+      this.cityInput.focus();
+      cx.timer.every(20000, (cx) => cx.notify());
+      return;
+    }
     if (props()?.needsYou || props()?.workload) return;
     if (props()?.sortMenu) return;
     if (props()?.figures) { this.editor = new Editor(cx); return; }
@@ -533,6 +537,7 @@ export default class Agents extends View {
     // Daftar tim (proyek yang pernah dikerjakan) buat tombol TIM.
     if (!checking()) cx.timer.every(10000, (cx) => cx.spawn(async () => { await this.saveTeam().catch(() => {}); }));
     if (!checking()) cx.timer.every(1000, (cx) => this.focusTick(cx));
+    this.led = cx.new(Led);
     // Lembar papan motivasi buatan sendiri digambar ulang kalau filenya hilang atau cara menggambarnya berubah.
     if (!checking() && shared("pixel-hq.motivasi")?.list?.length) cx.spawn(async (cx) => { await drawMotto(shared("pixel-hq.motivasi").list).catch(() => setShared("pixel-hq.motivasi", null)); cx.notify(); });
     this.contextWarned = new Set();
@@ -632,6 +637,28 @@ export default class Agents extends View {
       : ["Istirahatnya kelar", "Siap lanjut? Klik jam dinding buat mulai fokus lagi."];
     try { notify({ title, body, level: "success", timeout: 20000 }); } catch {}
     if (!window().active) this.systemToast(title, body);
+  }
+
+  // Dialog jadwal sholat: jadwal hari ini, dan pilihan kotanya.
+  cityView(t) {
+    const k = keadaan(Date.now(), kotaSholat()), q = this.cityInput.value().trim(), found = cariKota(q);
+    const pick = (name) => (_e, cx) => { setShared("pixel-hq.sholat", { kota: name }); this.cityInput.set_value(""); cx.notify(); };
+    const label = (n) => n[0] + n.slice(1).toLowerCase();
+    return div().relative().w(380).children(box("#45475a", "#181825", "#11111b")).child(v_flex().relative().p(12).gap(8).font_family("JetBrains Mono")
+      .child(h_flex().justify_between().items_center()
+        .child(div().min_w(0).truncate().text_size(11).font_bold().text_color("#a6e3a1").child(`JADWAL SHOLAT · ${k.kota.nama.toUpperCase()}`))
+        .child(div().flex_none().text_size(10).text_color(t.dim).child(k.tanggal)))
+      .child(v_flex().px(8).py(4).bg("#11111b").border_1().border_color("#313244").children(Object.entries(k.hari).map(([n, m]) => {
+        const next = n === k.lanjut && k.pada < 1440, on = n === k.masuk, color = next || on ? "#f9e2af" : n === "IMSAK" || n === "TERBIT" ? t.dim : t.foreground;
+        return h_flex().h(20).items_center().justify_between().text_size(11.5).text_color(color)
+          .child(div().child(label(n))).child(div().font_bold().child(`${on ? "sudah masuk  " : next ? `${jam(k.sisa)} lagi  ` : ""}${jam(m)}`));
+      })))
+      .child(div().h(26).px(8).flex().items_center().bg("#11111b").border_1().border_color("#45475a").child(Input.new(this.cityInput).w_full().text_size(11).text_color(t.foreground)))
+      .child(v_flex().h(168).gap(1).children(found.map((c) => div().id(`kota-${c.nama}`).h(20).px(8).flex().items_center().cursor_pointer().text_size(11).text_color(c === k.kota ? "#a6e3a1" : t.foreground)
+        .hover((st) => st.bg("#313244")).on_click(pick(c.nama)).child(c.nama)))
+        .when(!found.length, (el) => el.child(div().px(8).text_size(10).text_color(q ? "#f38ba8" : t.muted).child(q ? "Gak ketemu. Coba nama kabupaten atau kotanya saja."
+          : `${shared("pixel-hq.sholat")?.kota ? "" : "Kotanya masih tebakan dari jam komputer, pilih kotamu di sini. "}Waktunya dihitung di komputer ini dengan aturan Kemenag, bisa beda 1 menit dari jadwal resmi.`))))
+      .child(h_flex().child(this.wideBtn("kota-tutup", "TUTUP", "#a6adc8", () => closeOverlay(props()?.overlay), "Tutup"))));
   }
 
   // Konteks staf hampir penuh: kasih tahu sekali, biar sempat /compact (tumpukan kertas di mejanya).
@@ -1919,6 +1946,7 @@ export default class Agents extends View {
     if (props()?.workload) return this.workloadView(t);
     if (props()?.today) return this.todayView(t);
     if (props()?.motivasi) return this.mottoView(t);
+    if (props()?.sholat) return this.cityView(t);
     if (props()?.team) return this.teamView(t);
     if (props()?.panel) return this.panels.render(t);
     if (this.editor) return this.editor.render(cx);
@@ -2614,6 +2642,7 @@ export default class Agents extends View {
             .child(div().flex_none().text_size(10.5).font_family(mono).text_color(t.dim).child(`${hits.length}/${list.length}`))
             .child(div().id("staff-clear").flex_none().px(4).text_size(14).font_family(mono).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
               .on_click((_e, cx) => { this.searchInput.set_value(""); this.query = ""; cx.notify(); }).child("×"))))))
+      .when(!collapsed, (el) => el.child(this.led))
       .child(collapsed ? v_flex().id("ag-list").flex_1().min_h(0).px(0).overflow_y_scrollbar().mode("always").children(rows) : farm)
       .when(collapsed && settledCount > 0, (el) => el.child(h_flex().h(22).px(6).items_center().child(div().id("settled-undo-rail").px(6).h(17).flex().items_center().border_1().border_color("#a6e3a155").bg("#a6e3a122").text_size(10).text_color("#a6e3a1").cursor_pointer()
         .tooltip("Panggil balik semua staf yang udah pulang")

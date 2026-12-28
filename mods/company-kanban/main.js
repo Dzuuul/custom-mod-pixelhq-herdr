@@ -7,7 +7,7 @@
 // SISA KUOTA, ADU dua agent, REVIEW oleh Claude kedua, AGENT (Codex, dll.), serta template (disimpan di pixel-hq-kanban-templates.json). NOTIF HP di atas: alamat ntfy/Discord/Slack/Telegram.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { spaces, agents, shared, setShared, theme, appHome, readTextFile, writeTextFile, closeOverlay, props, pickFolder, pickFiles, notify, run, hc, window, knownAgents } from "herdr";
+import { spaces, agents, terminals, panes, shared, setShared, theme, appHome, readTextFile, writeTextFile, closeOverlay, props, pickFolder, pickFiles, notify, run, hc, window, knownAgents } from "herdr";
 import * as fs from "fs/promises";
 import { grab, copyImage, fit, openImage, abs } from "./clipimg.js";
 
@@ -27,6 +27,17 @@ const staffName = (a) => {
   if (tab && !/^\d+$/.test(tab)) return tab;
   const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
   return a.pane_name || clean(a.title) || a.program?.name || a.address;
+};
+// Nama folder kerja staf (dari statusline, kalau gak ada dari panelnya); folder home jadi "~". Pembaca aslinya di company-status
+// (folderAt di kanban.js, leafOf di hp.js): mod gak bisa impor dari folder mod lain.
+const folderName = (path) => {
+  const p = String(path ?? "").replace(/[\\/]+$/, "");
+  return /^(\/(home\/[^/]+|root|Users\/[^/]+)|[A-Za-z]:[\\/]Users[\\/][^\\/]+)$/.test(p) ? "~" : p.split(/[\\/]/).pop();
+};
+const staffFolder = (a) => {
+  const k = terminals().find((x) => x.address === a.address), said = k?.labels?.["agent.cwd"];
+  if (said || /(^|[\\/])wsl(\.exe)?$/i.test(String(k?.foreground?.argv?.[0] ?? k?.foreground?.name ?? ""))) return folderName(said);
+  return folderName(panes().find((p) => p.pane === a.pane)?.cwd);
 };
 const MODELS = ["opus", "sonnet", "haiku", "fable"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -1084,10 +1095,11 @@ export default class Kanban extends View {
       .child(`SPACE: ${sp?.name ?? "-"}${sp?.machine ? ` @${sp.machine}` : ""} ▾`);
     const list = this.choices(), pick = list[this.agentIdx - 1];
     if (this.agentIdx > list.length) this.agentIdx = 0;
+    const where = pick ? staffFolder(pick) : "", cutName = (s) => (s.length > 28 ? `${s.slice(0, 27)}…` : s);
     const agentBtn = div().id("pilih-agent").h(30).px(10).flex().items_center().cursor_pointer().bg(t.raised).rounded(5).text_size(11).text_color(pick && !this.worktree ? "#f9b84a" : t.muted)
       .tooltip(this.worktree ? "Task worktree selalu dikerjain agent baru di worktree-nya, pilihan staf diabaikan." : "Staf (sesi terminal) yang ngerjain task ini. Klik buat ganti: otomatis = staf mana pun yang lagi nganggur di space ini.")
       .on_click((_e, cx) => { this.agentIdx = (this.agentIdx + 1) % (this.choices().length + 1); cx.notify(); })
-      .child(`STAF: ${this.worktree ? "agent baru" : pick ? this.agentLabel(pick) : "otomatis"} ▾`);
+      .child(`STAF: ${this.worktree ? "agent baru" : pick ? `${this.agentLabel(pick)}${where ? `(${cutName(where)})` : ""}` : "otomatis"} ▾`);
     const cyc = (id, text, on, tip, fn, color = "#cba6f7") => div().id(id).h(30).px(10).flex().items_center().cursor_pointer().bg(t.raised).rounded(5).text_size(11)
       .text_color(on ? color : t.muted).tooltip(tip).on_click((_e, cx) => { fn(cx); cx.notify(); }).child(text);
     const modelBtn = cyc("pilih-model", `MODEL: ${this.modelIdx ? MODELS[this.modelIdx - 1] : "bawaan"} ▾`, this.modelIdx,

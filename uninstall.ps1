@@ -272,7 +272,7 @@ if ($Purge) {
     $kb = Join-Path $Cfg $f
     if (Test-Path -LiteralPath $kb -PathType Leaf) { Remove-Item -LiteralPath $kb -Force }
   }
-  foreach ($d in 'pixel-hq-kanban-img', 'pixel-hq-motivasi') {
+  foreach ($d in 'pixel-hq-kanban-img', 'pixel-hq-motivasi', 'pixel-hq-sholat') {
     $dir = Join-Path $Cfg $d
     if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
   }
