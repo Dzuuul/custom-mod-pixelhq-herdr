@@ -61,6 +61,7 @@ export default class CompanyPane extends View {
     this.hovered = false;
     this.editing = null;
     this.menu = false; // menu nama folder lagi kebuka
+    this.copied = null; // jalur yang barusan disalin lewat tombol salin (ikonnya jadi centang sebentar)
     this.frame = 0;
     this.file = `${appHome()}/pixel-hq-names.json`;
     cx.timer.every(110, (cx) => {
@@ -343,6 +344,13 @@ export default class CompanyPane extends View {
         .bg(projectColor(dir.name) + "1f").border_1().border_color(projectColor(dir.name) + "66").when(!this.menu, (x) => x.tooltip(`Folder yang lagi dipakai: ${dir.path}. Klik buat menunya`))
         .child(folderIcon(projectColor(dir.name)))
         .child(div().min_w(0).max_w(220).truncate().font_family(MONO).font_bold().text_size(11).text_color(projectColor(dir.name)).child(dir.name)))))
+      .when(Boolean(dir), el => el.child(div().id(`pc-${pane}`).flex_none().size(20).flex().items_center().justify_center().cursor_pointer()
+        .hover((s) => s.bg(t.hover)).tooltip(this.copied === cwd ? "Jalur folder disalin" : "Salin jalur folder")
+        .on_click((_e, cx) => {
+          cx.stop_propagation(); cx.write_to_clipboard(cwd); this.copied = cwd; cx.notify();
+          cx.timer.after(1500, (cx) => { this.copied = null; cx.notify(); });
+        })
+        .child(this.copied === cwd ? tick(t.done ?? "#8ec07c") : svg("mods/company-pane/copy.svg").size(14).text_color(t.dim))))
       .child(div().flex_1().min_w(0).truncate().font_family(MONO).text_size(11).text_color(t.dim).child(dir && dir.path !== dir.name ? dir.path : ""))
       .when(shots.length > 0, el => el.child(this.thumbs(t, pane, shots, this.modelOf(p.terminal))))
       .when(Boolean(status), el => el.child(status))
