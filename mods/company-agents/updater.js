@@ -86,6 +86,7 @@ const PIXEL_HQ_FILES = [
   "mods/company-kanban/pixel-hq-task.py",
   "mods/company-pane/clipimg.js",
   "mods/company-pane/close.svg",
+  "mods/company-pane/copy.svg",
   "mods/company-pane/cast.js",
   "mods/company-pane/duck.js",
   "mods/company-pane/folder.js", "mods/company-pane/main.js",

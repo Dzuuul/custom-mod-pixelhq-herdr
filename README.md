@@ -28,7 +28,7 @@ antarmuka berbahasa Indonesia santai, papan kanban yang bisa menyuruh agent kerj
 | **[Level staf dan piala](#level-staf-dan-piala)** (3.0) dari task yang kelar | `company-status/level.js`, `company-usage`, `company-agents` |
 | **[Main game](#main-game)** (3.6) di panel kiri: Tangkap Bug, Ular Tangga, dan UNO, cukup pakai mouse | `company-game`, `company-brand`, `layouts/pixel-hq.json` |
 | **Lanjutkan sesi** Claude Code lama dengan satu klik, dan cari prompt lama | `company-usage` |
-| **Menu nama folder** di header panel: salin jalur, terminal baru, buka di VS Code atau pengelola file | `company-pane/folder.js` |
+| **Menu nama folder** di header panel (dan tombol salin jalur di sebelahnya): salin jalur, terminal baru, buka di VS Code atau pengelola file | `company-pane/folder.js` |
 | **Notifikasi ke HP** (ntfy, Discord, Slack, Telegram) waktu task kelar, nanya balik, atau gagal, kalau jendela Herdr lagi gak kamu lihat | `company-status/kanban.js`, `company-kanban` |
 | **Rekap kanban**: task kelar/gagal per hari, per staf, dan per model, plus biaya dan durasi | `company-usage`, `company-status/kanban.js` |
 | HASIL buat **agent selain Claude** (dari layar terminal), space di **mesin lain** (`hc machine`), dan **judul jendela** yang ikut isi kanban | `company-status` |
@@ -420,6 +420,9 @@ Bawaannya cuma dikirim kalau jendela Herdr lagi gak kamu lihat; **KIRIM: selalu*
 biaya, rata-rata durasi, CEK yang lolos, dan tabel per staf dan per model, buat 7, 30, atau 90 hari. Datanya dicatat
 mesin kanban tiap task kelar, gagal, atau dihentikan, di `~/.config/herdr-app/pixel-hq-kanban-history.json` (90 hari).
 **BERSIHKAN** di kolom Selesai gak menghapus rekap.
+
+**HAPUS** dan **BERSIHKAN** (juga hapus dari HP) memindahkan task ke **SAMPAH**, disimpan 30 hari lalu dihapus permanen. Sesudah menghapus ada
+tombol **BATAL HAPUS**; sesudahnya buka **SAMPAH** lalu **PULIHKAN**. Task yang tadinya lagi dikerjakan balik ke Antrean, jadi gak terkirim sendiri.
 
 **EKSPOR** menyimpan papan ke `pixel-hq-kanban-<waktu>.json` (bisa diimpor lagi) dan `.md` (buat dibaca)
 di folder yang kamu pilih. **IMPOR** mengambil task dari file JSON ekspor: task yang sudah ada gak didobel,

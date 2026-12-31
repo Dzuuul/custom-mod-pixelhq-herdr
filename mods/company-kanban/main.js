@@ -72,6 +72,45 @@ const imagesOf = (t) => (Array.isArray(t?.images) ? t.images.filter((x) => typeo
 // file gambar yang gak dipakai task mana pun (lagi), dari daftar `files`
 const unused = (files, tasks) => { const used = new Set(tasks.flatMap((t) => imagesOf(t).map((x) => x.file))); return files.filter((f) => !used.has(f)); };
 const unlinkAll = (files) => Promise.all(files.map((f) => fs.unlink(abs(f)).catch(() => {})));
+// SAMPAH. TRASH_DAYS dan trashTasks sama dengan company-status/kanban.js; yang membuang isi kedaluwarsa mesinnya.
+const TRASH_DAYS = 30;
+const trashOf = (d) => (Array.isArray(d.trash) ? d.trash : []);
+const everyTask = (d) => [...d.tasks, ...trashOf(d)]; // gambar task di Sampah masih dipakai
+function trashTasks(d, ids, now, unlink = true) {
+  const gone = d.tasks.filter((t) => ids.includes(t.id));
+  if (!gone.length) return;
+  d.tasks = d.tasks.filter((t) => !ids.includes(t.id));
+  const trash = trashOf(d).filter((x) => !ids.includes(x.id));
+  for (const t of gone) {
+    const waiters = [];
+    if (unlink) for (const x of d.tasks) if (x.after === t.id) { waiters.push({ id: x.id, ...(x.carry ? { carry: true } : {}) }); delete x.after; delete x.afterTitle; delete x.carry; }
+    trash.push({ ...t, deletedAt: now, ...(waiters.length ? { waiters } : {}) });
+  }
+  d.trash = trash;
+}
+// Pekerjaan mesin yang belum tuntas waktu dihapus gak dilanjutkan sendiri sesudah dipulihkan.
+const HALF_DONE = ["restore", "stopWanted", "mergeWanted", "merging", "mergeNext", "dropWanted", "prWanted", "prBusy", "trashWanted", "trashTries", "runNow", "splitWanted"];
+// Balikin task dari Sampah. Yang tadinya lagi jalan masuk Antrean (gak dikirim ulang sendiri), jadwal yang udah lewat
+// gak langsung jalan, dan yang tadinya nunggu task ini disambung lagi kalau belum terkirim.
+function restoreTasks(d, ids, now) {
+  const back = trashOf(d).filter((t) => ids.includes(t.id));
+  d.trash = trashOf(d).filter((t) => !ids.includes(t.id));
+  const fresh = back.filter((x) => !d.tasks.some((y) => y.id === x.id));
+  for (const { deletedAt, waiters, ...t } of fresh) {
+    for (const k of HALF_DONE) delete t[k];
+    if (t.column === "doing" && !t.failed) { for (const k of RUNTIME) delete t[k]; t.column = "todo"; }
+    if (t.column === "todo") {
+      if (t.startAt <= now) { if (t.repeat && t.atTime) t.startAt = nextRun(t.atTime, t.repeat, now); else { delete t.startAt; delete t.atTime; delete t.repeat; } }
+      t.note = "Dipulihkan dari Sampah";
+    }
+    d.tasks.push(t);
+  }
+  for (const x of fresh) for (const w of x.waiters ?? []) {
+    const t = d.tasks.find((y) => y.id === w.id);
+    if (t && !t.after && (t.column === "todo" || (t.column === "doing" && !t.sentAt))) Object.assign(t, { after: x.id, afterTitle: x.title }, w.carry ? { carry: true } : {});
+  }
+  return fresh.length;
+}
 // Apakah `t` (lewat rantai "SETELAH") nunggu task `id`. Dipakai biar edit gak bikin task saling nunggu selamanya.
 const waitsFor = (t, id, byId) => {
   const seen = new Set();
@@ -201,14 +240,18 @@ export default class Kanban extends View {
     this.editing = null; // id task yang lagi diedit di form, atau null (form bikin task baru)
     this.open = new Set(); // kartu yang hasil kerjanya dibuka penuh
     this.msg = "";
+    this.trash = [];        // task di Sampah
+    this.trashOpen = false; // daftar Sampah lagi ditampilkan (menggantikan kolom)
+    this.undo = null;       // id yang barusan dihapus: tombol BATAL HAPUS selama pesannya masih tampil
     this.imgs = [];    // gambar di form: { file, w, h, bytes, fresh } (fresh = baru disalin, belum milik task mana pun)
     this.dropped = []; // gambar task yang lagi diedit yang dilepas dari form: baru dihapus waktu SIMPAN
     const load = (cx) => cx.spawn(async (cx) => {
       const raw = await readTextFile(file()).catch(() => null);
       try {
         const t = raw ? (JSON.parse(raw).tasks ?? []) : [];
-        if (JSON.stringify(t) !== JSON.stringify(this.tasks)) {
-          this.tasks = t;
+        const trash = raw ? trashOf(JSON.parse(raw)) : [];
+        if (JSON.stringify([t, trash]) !== JSON.stringify([this.tasks, this.trash])) {
+          this.tasks = t; this.trash = trash;
           // kotak jawaban buat kartu PERLU JAWABAN: dibuat di sini (bukan waktu render), dibuang kalau udah gak nanya
           for (const x of t) if (x.asking && !x.failed) this.answerState(x.id);
           for (const id of [...this.answers.keys()]) if (!t.some((x) => x.id === id && x.asking)) this.answers.delete(id);
@@ -322,8 +365,8 @@ export default class Kanban extends View {
     if (!names?.length) return;
     const raw = await readTextFile(file()).catch(() => null);
     let tasks = null;
-    try { tasks = raw ? JSON.parse(raw).tasks : []; } catch { return; }
-    if (!Array.isArray(tasks)) return;
+    try { const d = raw ? JSON.parse(raw) : { tasks: [] }; tasks = Array.isArray(d.tasks) ? everyTask(d) : null; } catch { return; }
+    if (!tasks) return;
     const now = Date.now();
     const old = names.filter((n) => { const ts = Number(/^k-(\d{10,})-/.exec(n)?.[1]); return ts && now - ts > 24 * 3600 * 1000; }).map((n) => `${IMG_DIR}/${n}`);
     await unlinkAll(unused(old, tasks));
@@ -341,12 +384,12 @@ export default class Kanban extends View {
     return this.tasks.filter((x) => x.column !== "done" && !x.repeat && (!id || (x.id !== id && !waitsFor(x, id, byId)))).sort(sortTasks);
   }
   agentLabel(a) { return staffName(a); }
-  say(text, cx) { this.msg = text; this.msgAt = Date.now(); cx.notify(); }
+  say(text, cx) { this.msg = text; this.msgAt = Date.now(); this.undo = null; cx.notify(); }
 
   // Baca-ubah-tulis papan, lalu tampilkan hasilnya. Gagal nyimpan = pesan di atas papan, bukan diam-diam.
   change(fn, cx, then) {
     cx.spawn(async (cx) => {
-      try { const d = await mutate(fn); this.tasks = d.tasks; cx.notify(); if (then) await then(d); }
+      try { const d = await mutate(fn); this.tasks = d.tasks; this.trash = trashOf(d); cx.notify(); if (then) await then(d, cx); }
       catch (e) { this.say(`Gagal nyimpan papan: ${e?.message ?? e}`, cx); }
     });
   }
@@ -487,7 +530,7 @@ export default class Kanban extends View {
         this.tasks = d.tasks;
         this.say(result, cx);
         // gambar yang dilepas dari task dibuang; kalau gak jadi disimpan, gambar baru yang dibuang
-        await unlinkAll(unused(saved ? dropped : fresh, d.tasks));
+        await unlinkAll(unused(saved ? dropped : fresh, everyTask(d)));
       } catch (e) { this.say(`Gagal nyimpan papan: ${e?.message ?? e}`, cx); await unlinkAll(fresh); }
     });
   }
@@ -687,23 +730,49 @@ export default class Kanban extends View {
     }, cx);
   }
 
+  // HAPUS dan BERSIHKAN memindahkan ke Sampah; gambar lampirannya baru dibuang sweepImages sesudah Sampahnya kedaluwarsa.
   remove(id, cx) {
     if (this.editing === id) { this.discardImages(); this.resetForm(); }
-    let gone = [];
-    this.change((d) => {
-      gone = d.tasks.filter((x) => x.id === id).flatMap((x) => imagesOf(x).map((g) => g.file));
-      d.tasks = d.tasks.filter((x) => x.id !== id);
-      for (const t of d.tasks) if (t.after === id) { delete t.after; delete t.afterTitle; delete t.carry; }
-    }, cx, (d) => unlinkAll(unused(gone, d.tasks)));
+    this.change((d) => trashTasks(d, [id], Date.now()), cx, (_d, cx) => this.deleted([id], cx));
   }
 
   clearDone(cx) {
-    let gone = [];
+    let ids = [];
     this.change((d) => {
       const keep = (x) => x.column !== "done" || x.restore?.length || x.mergeWanted || x.merging || x.dropWanted != null || x.prWanted || x.prBusy || x.trashWanted; // lagi digabung: jangan ditinggal setengah jalan
-      gone = d.tasks.filter((x) => !keep(x)).flatMap((x) => imagesOf(x).map((g) => g.file));
-      d.tasks = d.tasks.filter(keep);
-    }, cx, (d) => unlinkAll(unused(gone, d.tasks)));
+      ids = d.tasks.filter((x) => !keep(x)).map((x) => x.id);
+      trashTasks(d, ids, Date.now(), false);
+    }, cx, (_d, cx) => this.deleted(ids, cx));
+  }
+
+  deleted(ids, cx) {
+    if (!ids.length) return;
+    this.say(`${ids.length} task dipindah ke Sampah.`, cx);
+    this.undo = ids;
+  }
+
+  restore(ids, cx) {
+    let n = 0;
+    this.change((d) => { n = restoreTasks(d, ids, Date.now()); }, cx, (_d, cx) => this.say(n ? `${n} task dipulihkan.` : "Task-nya udah gak ada di Sampah.", cx));
+  }
+
+  // Daftar Sampah, yang terbaru di atas. Dibatasi 40 baris biar render-nya tetap di bawah batas waktu Herdr.
+  trashList() {
+    const t = theme(), now = Date.now();
+    const list = this.trash.filter((x) => now - x.deletedAt < TRASH_DAYS * 86400000).sort((a, b) => b.deletedAt - a.deletedAt);
+    return v_flex().flex_1().min_h(0).gap(8).p(8).bg(t.background).rounded(8)
+      .child(h_flex().gap(8).items_center()
+        .child(div().text_size(11).font_bold().text_color("#f38ba8").child(`SAMPAH ${list.length}`))
+        .child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.dim).child(`Dihapus permanen sesudah ${TRASH_DAYS} hari`))
+        .child(this.btn("sampah-tutup", "KEMBALI", t.muted, (cx) => { this.trashOpen = false; cx.notify(); }, "Balik ke papan")))
+      .child(v_flex().id("sampah").flex_1().min_h(0).gap(6).overflow_y_scrollbar()
+        .children(list.length ? list.slice(0, 40).map((x) => h_flex().flex_none().gap(8).items_center().p(8).bg(t.surface).rounded(6)
+          .child(v_flex().flex_1().min_w(0).gap(2)
+            .child(div().truncate().text_size(12).text_color(t.foreground).child(x.title))
+            .child(div().truncate().text_size(10).text_color(t.dim).child(`${COLS.find((c) => c.id === x.column)?.label ?? ""} · ${x.spaceName ?? "?"} · sisa ${Math.ceil(TRASH_DAYS - (now - x.deletedAt) / 86400000)} hari`)))
+          .child(this.btn(`pulih-${x.id}`, "PULIHKAN", "#a6e3a1", (cx) => this.restore([x.id], cx), "Balikin ke papan. Yang tadinya lagi jalan masuk Antrean.")))
+          : [div().text_size(11).text_color(t.dim).child("Sampah kosong.")])
+        .when(list.length > 40, (el) => el.child(div().text_size(10).text_color(t.dim).child(`+${list.length - 40} task lebih lama`))));
   }
 
   // Template: isian form yang sering dipakai, disimpan di pixel-hq-kanban-templates.json (cuma dialog ini yang nulis).
@@ -1008,7 +1077,7 @@ export default class Kanban extends View {
         .when(canDown, (el) => el.child(this.btn(`dn-${task.id}`, "▼", t.muted, (cx) => this.nudge(task.id, 1, cx), "Turunkan urutan")))
         .when(task.column !== "done", (el) => el.child(this.btn(`p-${task.id}`, "PRIO", PRI_COLOR[task.priority ?? "normal"] ?? t.muted, (cx) => this.cyclePriority(task.id, cx), "Ganti prioritas: normal → tinggi → rendah")))
         .child(div().flex_1())
-        .child(this.btn(`x-${task.id}`, "HAPUS", "#f38ba8", (cx) => this.remove(task.id, cx), task.wtPath ? "Hapus task (worktree dan branch-nya gak dihapus)" : "Hapus task")));
+        .child(this.btn(`x-${task.id}`, "HAPUS", "#f38ba8", (cx) => this.remove(task.id, cx), task.wtPath ? "Pindahkan ke Sampah (worktree dan branch-nya gak dihapus)" : `Pindahkan ke Sampah, bisa dipulihkan ${TRASH_DAYS} hari`)));
   }
 
   // Aplikasi HP: kode hubungnya dibuat mesin kanban (company-status/hp.js), di sini cuma ditampilkan.
@@ -1072,7 +1141,7 @@ export default class Kanban extends View {
     const compact = !overlay;
     const pushOn = Boolean(shared("pixel-hq.push")?.url || shared("pixel-hq.hp")?.code);
     const map = shared("pixel-hq.map"), mapErr = map === "mati" ? "" : shared("pixel-hq.map-status") || "";
-    const header = h_flex().items_center().gap(6)
+    const header = h_flex().items_center().gap(6).flex_wrap()
       .child(div().flex_1().text_size(13).font_bold().text_color("#b4befe").child(compact ? "KANBAN" : "KANBAN · TUGAS BUAT AGENT"))
       .child(this.btn("rekap", "REKAP", t.muted, () => { setShared("pixel-hq.usage-tab", "rekap"); this.closeSelf(); run("mod.open", { name: "company-usage" }); },
         "Rekap task: berapa yang kelar dan gagal, biaya, dan durasi per hari, per staf, dan per model"))
@@ -1083,6 +1152,8 @@ export default class Kanban extends View {
         setShared("pixel-hq.map", next);
         this.say({ mati: "Peta kode mati.", agent: "Prompt task sekarang ditempeli cara memakai petanya. Kalau Claude minta izin menjalankan graphify, izinkan sekali aja (jangan tanya lagi)." }[next] ?? "Peta kode nyala: DAMPAK muncul di kartu yang kelar.", cx);
       }, `Peta kode (graphify, lokal, tanpa token): kartu yang kelar menunjukkan DAMPAK, dan REVIEW ikut memeriksanya. Klik: nyala, +AGENT (agent juga dikasih tahu cara memakai petanya), mati.${mapErr ? ` Sekarang: ${mapErr}.` : ""}`))
+      .child(this.btn("tombol-sampah", this.trash.length ? `SAMPAH ${this.trash.length}` : "SAMPAH", this.trashOpen ? "#f38ba8" : t.muted, (cx) => { this.trashOpen = !this.trashOpen; cx.notify(); },
+        `Task yang dihapus, disimpan ${TRASH_DAYS} hari`))
       .child(this.btn("ekspor", "EKSPOR", t.muted, (cx) => this.exportBoard(cx), "Simpan papan ke file JSON (buat impor lagi) dan Markdown (buat dibaca)"))
       .child(this.btn("impor", "IMPOR", t.muted, (cx) => this.importBoard(cx), "Ambil task dari file ekspor JSON. Task yang udah ada gak didobel; yang tadinya jalan masuk antrean."))
       .when(!compact, (el) => el.child(this.btn("tutup", "TUTUP (ESC)", t.muted, () => overlay && closeOverlay(overlay), "Tutup papan")));
@@ -1192,7 +1263,7 @@ export default class Kanban extends View {
           .when(asking > 0, (el) => el.child(div().text_size(10).text_color("#f5c2e7").child(`${asking} nanya`)))
           .when(checking > 0, (el) => el.child(div().text_size(10).text_color(CHECK_COLOR).child(`${checking} dicek`)))
           .when(failed > 0, (el) => el.child(div().text_size(10).text_color("#f38ba8").child(`${failed} gagal`)))
-          .when(c.id === "done" && list.length > 0, (el) => el.child(div().flex_1()).child(this.btn(`bersih-${full ? "f" : "c"}`, "BERSIHKAN", t.dim, (cx) => this.clearDone(cx), "Hapus semua task di Selesai (rekapnya tetap ada)"))))
+          .when(c.id === "done" && list.length > 0, (el) => el.child(div().flex_1()).child(this.btn(`bersih-${full ? "f" : "c"}`, "BERSIHKAN", t.dim, (cx) => this.clearDone(cx), "Pindahkan semua task di Selesai ke Sampah (rekapnya tetap ada)"))))
         .child(v_flex().id(`kol-${c.id}${full ? "" : "-c"}`).flex_1().min_h(0).gap(8).overflow_y_scrollbar()
           .children(list.length ? list.map((x) => this.card(x)) : [div().text_size(11).text_color(t.dim).child(c.id === "todo" ? "Tambah task di atas." : "Kosong.")]));
     };
@@ -1210,7 +1281,9 @@ export default class Kanban extends View {
       .when(this.pushOpen, (el) => el.child(this.hpRow()).child(this.pushRow(compact)))
       .child(formBox)
       .child(this.powerRow())
-      .when(Boolean(this.msg), (el) => el.child(div().text_size(11).text_color("#a6e3a1").child(this.msg)))
-      .child(body);
+      .when(Boolean(this.msg), (el) => el.child(h_flex().gap(8).items_center()
+        .child(div().min_w(0).text_size(11).text_color("#a6e3a1").child(this.msg))
+        .when(Boolean(this.undo), (x) => x.child(this.btn("batal-hapus", "BATAL HAPUS", "#f9b84a", (cx) => { const ids = this.undo; this.undo = null; this.restore(ids, cx); }, "Balikin task yang barusan dihapus")))))
+      .child(this.trashOpen ? this.trashList() : body);
   }
 }

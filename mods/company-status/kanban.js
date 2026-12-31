@@ -427,12 +427,37 @@ export function patchOf(a, b) {
   return Object.keys(set).length || del.length ? { set, del } : null;
 }
 
+// SAMPAH: task yang dihapus disimpan di `trash` (file papan yang sama) selama TRASH_DAYS hari, bisa dipulihkan dari dialog.
+// Yang nunggu task itu dilepas, dan dicatat di `waiters` biar tersambung lagi waktu dipulihkan.
+// trashTasks sama dengan company-kanban/main.js (tests/js/trash.test.js membandingkan keduanya).
+export const TRASH_DAYS = 30;
+export function trashTasks(d, ids, now, unlink = true) {
+  const gone = d.tasks.filter((t) => ids.includes(t.id));
+  if (!gone.length) return;
+  d.tasks = d.tasks.filter((t) => !ids.includes(t.id));
+  const trash = (Array.isArray(d.trash) ? d.trash : []).filter((x) => !ids.includes(x.id));
+  for (const t of gone) {
+    const waiters = [];
+    if (unlink) for (const x of d.tasks) if (x.after === t.id) { waiters.push({ id: x.id, ...(x.carry ? { carry: true } : {}) }); delete x.after; delete x.afterTitle; delete x.carry; }
+    trash.push({ ...t, deletedAt: now, ...(waiters.length ? { waiters } : {}) });
+  }
+  d.trash = trash;
+}
+export function purgeTrash(d, now) {
+  if (!Array.isArray(d.trash)) return false;
+  const keep = d.trash.filter((t) => now - t?.deletedAt < TRASH_DAYS * 86400000);
+  if (keep.length === d.trash.length) return false;
+  d.trash = keep;
+  return true;
+}
+
 // Terapkan perubahan mesin ke isi file yang lebih baru (yang barusan ditulis dialog kanban).
 // Task yang dihapus, dipindah kolom, atau diulang sejak mesin membacanya dilewati: pilihan kamu menang.
 // Perubahan lain dari dialog (prioritas, urutan, STOP) tetap ada, karena cuma kunci yang diubah mesin yang ditimpa.
 // Task baru dari mesin (dari terminal, salinan jadwal) ditambahkan kalau belum ada, dan daftar `imported` digabung.
-// `gone`: task Antrean yang dihapus dari HP; yang keburu dijalankan dibiarkan.
-export function mergeInto(fresh, patches, added = [], imported = null, gone = []) {
+// `gone`: task Antrean yang dihapus dari HP (masuk Sampah); yang keburu dijalankan dibiarkan.
+// `trashed`: isi Sampah versi mesin, buat mempertahankan `waiters` (patch di atas udah melepas `after`-nya).
+export function mergeInto(fresh, patches, added = [], imported = null, gone = [], trashed = []) {
   if (!Array.isArray(fresh.tasks)) fresh.tasks = [];
   for (const { id, before, patch } of patches) {
     const cur = fresh.tasks.find((x) => x.id === id);
@@ -440,7 +465,12 @@ export function mergeInto(fresh, patches, added = [], imported = null, gone = []
     for (const k of patch.del) delete cur[k];
     Object.assign(cur, patch.set);
   }
-  if (gone.length) fresh.tasks = fresh.tasks.filter((x) => !(gone.includes(x.id) && x.column === "todo"));
+  const drop = gone.filter((id) => fresh.tasks.some((x) => x.id === id && x.column === "todo"));
+  trashTasks(fresh, drop, Date.now());
+  for (const t of trashed) {
+    const x = drop.includes(t.id) && fresh.trash.find((y) => y.id === t.id);
+    if (x && t.waiters) x.waiters = t.waiters;
+  }
   for (const t of added) if (!fresh.tasks.some((x) => x.id === t.id)) fresh.tasks.push(t);
   if (Array.isArray(imported) && imported.length) {
     fresh.imported = [...new Set([...(Array.isArray(fresh.imported) ? fresh.imported : []), ...imported])].slice(-MAX_IMPORTED);
@@ -735,7 +765,7 @@ export class KanbanEngine {
       const hold = usageHold(await this.state(USAGE, 20000), now);
       // staf yang lagi dipakai: task jalan yang sudah pegang staf, atau yang masih nunggu model/effort-nya dikembalikan
       const claimed = new Set(d.tasks.filter((t) => t.agent && ((t.column === "doing" && !t.failed) || t.restore?.length)).map((t) => t.agent));
-      let changed = false;
+      let changed = purgeTrash(d, now);
       const note = (t, n) => { if (t.note !== n) { t.note = n; changed = true; } };
       const tell = (n, quiet = false) => {
         try { notify(n); } catch {}
@@ -964,10 +994,9 @@ export class KanbanEngine {
             else { for (const k of ["agent", "fixAt", "askedMs", "seen"]) delete t[k]; openAgent(t, argv, correctionPrompt(t, c, true), t.wtPath ?? t.git?.top); note(t, "Koreksi dari HP, dikerjakan agent baru"); }
             if (t.failed) ack(t.failed); else ack(same ? `Koreksinya dikirim ke ${name(same)}` : "Koreksinya dikerjakan agent baru", true);
           }
-          else { // hapus. Gambar lampirannya dibuang dialog kanban (sweepImages)
-            d.tasks = d.tasks.filter((x) => x !== t); byId.delete(t.id);
-            for (const x of d.tasks) if (x.after === t.id) { delete x.after; delete x.afterTitle; delete x.carry; }
-            ack("Task dihapus", true);
+          else { // hapus: masuk Sampah. Gambar lampirannya dibuang dialog kanban (sweepImages) sesudah Sampahnya kedaluwarsa
+            trashTasks(d, [t.id], now); byId.delete(t.id);
+            ack("Task dihapus, masih ada di Sampah", true);
           }
           continue;
         }
@@ -1538,7 +1567,7 @@ export class KanbanEngine {
       expected = await readTextFile(file()).catch(() => null);
       let fresh = null; try { fresh = expected ? JSON.parse(expected) : { tasks: [] }; } catch {}
       if (!fresh || typeof fresh !== "object") return false;
-      text = JSON.stringify(mergeInto(fresh, patches, added, d.imported, gone), null, 2);
+      text = JSON.stringify(mergeInto(fresh, patches, added, d.imported, gone, d.trash), null, 2);
     }
     return false;
   }
